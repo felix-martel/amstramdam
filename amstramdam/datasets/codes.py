@@ -1,48 +1,30 @@
-from bidict import bidict
-import warnings
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
-def read_codefile(filename: str) -> bidict:
-    warnings.warn(
-        "You're using the deprecated function `read_codefile` "
-        "(from `ams.datasets.codes`). Please use `read_code` instead.",
-        DeprecationWarning,
-    )
-    with open(filename) as f:
-        codes = bidict()
-        for line in f:
-            name, code = line.rstrip().split("\t")
+def read_codes(
+    filename: str | Path,
+    sep: str = "\t",
+    comment: str = "#",
+    strict: bool = False,
+) -> dict[str, str]:
+    """Load a code -> display name mapping from a delimited text file."""
+    codes: dict[str, str] = {}
+    with Path(filename).open("r", encoding="utf-8") as fh:
+        for line_no, line in enumerate(fh, start=1):
+            stripped = line.rstrip("\r\n")
+            if not stripped or stripped.startswith(comment):
+                continue
+            parts = stripped.split(sep)
+            if len(parts) != 2:
+                logger.warning("Skipping malformed code entry at %s:%d", filename, line_no)
+                if strict:
+                    raise ValueError(f"Malformed line {line_no} in {filename}: {stripped!r}")
+                continue
+            name, code = parts
             codes[code] = name
     return codes
-
-
-def read_code(
-    filename: str, sep: str = "\t", comment: str = "#", errors: str = "ignore"
-) -> bidict:
-    bidirectional_codes = bidict()
-    with open(filename, "r", encoding="utf8") as f:
-        for i, line in enumerate(f):
-            if line.startswith(comment):
-                continue
-            try:
-                name, code = line.rstrip().split(sep)
-                bidirectional_codes[code] = name
-            except ValueError as e:
-                print(f"Error on line {i}: {line.rstrip()}")
-                if errors == "strict":
-                    raise e
-                continue
-    return bidirectional_codes
-
-
-def read_region_file(
-    filename: str, sep: str = ";"
-) -> tuple[bidict, dict[str, set[str]]]:
-    with open(filename) as f:
-        codes = bidict()
-        regions = dict()
-        for line in f:
-            code, name, *elements = line.rstrip().split(sep)
-            codes[code] = name
-            regions[code] = set(elements)
-        return codes, regions

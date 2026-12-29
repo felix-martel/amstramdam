@@ -1,67 +1,57 @@
-from amstramdam import app, manager, socketio, IS_LOCAL, CONF, dataloader
-import os
+from __future__ import annotations
+
 from argparse import ArgumentParser
 
 
-certfile = "extra/certif.crt"
-keyfile = "extra/certif.key"
-
-if __name__ == "__main__":
-    parser = ArgumentParser()
+def main() -> None:
+    parser = ArgumentParser(description="Run the amstramdam development server")
     parser.add_argument(
-        "-d", "--debug", help="Enable live-reloading", action="store_true"
+        "-d", "--debug", action="store_true", help="Enable debug mode and debug room"
     )
+    parser.add_argument("--threading", action="store_true", help="Use threading async mode")
+    parser.add_argument("--host", default=None, help="Bind host (default: 0.0.0.0)")
+    parser.add_argument("--port", type=int, default=None, help="Bind port (default: 8000)")
     args = parser.parse_args()
 
-    kwargs = dict(host="0.0.0.0")
+    async_mode = "threading" if (args.threading or args.debug) else "gevent"
+    if async_mode == "gevent":
+        from gevent import monkey
 
-    if IS_LOCAL and not CONF["disableSSL"]:
-        kwargs["certfile"] = certfile
-        kwargs["keyfile"] = keyfile
-        kwargs["port"] = int(os.environ.get("PORT", 8000))
-    else:
-        kwargs["port"] = int(os.environ.get("PORT", 80))
+        monkey.patch_all()
+
+    from amstramdam import create_app
+    from amstramdam.settings import Settings
+
+    overrides: dict[str, object] = {"debug": args.debug, "async_mode": async_mode}
+    if args.host is not None:
+        overrides["host"] = args.host
+    if args.port is not None:
+        overrides["port"] = args.port
+
+    settings = Settings(**overrides)  # type: ignore[arg-type]
+    runtime = create_app(settings)
 
     if args.debug:
-        kwargs["debug"] = True
-        check_loading = False
-        debug_game = True
-        message = "Live-reloading enabled"
-        if debug_game:
-            name, game = manager.create_game(
-                dataset_name="paris_subway",
-                n_runs=3,
-                is_permanent=True,
-                duration=5,
-                map="paris_subway",
-                wait_duration=4,
-                force_name="__debug__",
-            )
-            for _ in range(3):
-                game.add_player(nickname=None)
-            message += ", debug game created at https://localhost/game/__debug__"
+        _name, game = runtime.manager.create_game(
+            dataset_name="paris_subway",
+            n_runs=3,
+            is_permanent=True,
+            run_duration=5,
+            wait_duration=4,
+            force_name="__debug__",
+        )
+        for _ in range(3):
+            game.add_player()
+        print(f"Debug game created at http://{settings.host}:{settings.port}/game/__debug__")
 
-        if check_loading:
-            with open("dataset.log", "w", encoding="utf8") as f:
-                errors = set()
-                for G in dataloader.get_datasets():
-                    print("\n", G["group"], file=f)
-                    for m in G["maps"]:
-                        for level in m["levels"]:
-                            print(m["name"], level["name"], file=f)
-                            try:
-                                _, game = manager.create_game(
-                                    dataset_name=m["map_id"], difficulty=level["index"]
-                                )
-                                print(game, file=f)
-                            except Exception as e:
-                                print("ERROR", e, file=f)
-                                errors.add(m["name"])
-                print(len(errors), "errors", file=f)
-                print(*errors, file=f)
-            message += f", {len(errors)} error(s) found when loading datasets"
+    runtime.socketio.run(
+        runtime.app,
+        host=settings.host,
+        port=settings.port,
+        debug=settings.debug,
+        allow_unsafe_werkzeug=args.debug,
+    )
 
-        print(message)
-        print(manager.get_public_games())
 
-    socketio.run(app, **kwargs)
+if __name__ == "__main__":
+    main()

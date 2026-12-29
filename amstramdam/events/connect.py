@@ -1,98 +1,125 @@
-from typing import Optional
+from __future__ import annotations
 
-from amstramdam import socketio, timers, manager
-from flask import session, url_for
-from flask_socketio import emit, join_room, leave_room, close_room
+import logging
+from typing import Any
 
-from .utils import safe_cancel
+from flask import Flask, session, url_for
+from flask_socketio import SocketIO, close_room, emit, join_room, leave_room
+
+from amstramdam import utils
+from amstramdam.events.scheduler import GameScheduler
 from amstramdam.events.types import (
     InitNotification,
-    RedirectNotification,
     NewPlayerNotification,
     PlayerLeftNotification,
-    ConnectionPayload,
+    RedirectNotification,
 )
-from amstramdam.game.types import GameName, Player
-from amstramdam import utils
+from amstramdam.game.manager import GameManager
+from amstramdam.game.status import GameStatus
+from amstramdam.game.types import GameName, Player, Pseudo
+
+logger = logging.getLogger(__name__)
 
 
-@socketio.on("connection")
-def init_game(data: ConnectionPayload) -> None:
-    print("Trying to connect with payload", data)
-    game_name: GameName = session["game"]
-    player: Player = session.get("player", Player("unknown"))
-    print(f"Receive <event:connection[to={game_name}]> from <player:{player}>")
-    if not manager.exists(game_name):
-        print(f"Game <game:{game_name}> does not exist")
-        del session["game"]
-        emit("redirect", RedirectNotification(url=url_for("serve_main")), json=True)
+def register_connect_events(
+    socketio: SocketIO,
+    app: Flask,
+    manager: GameManager,
+    scheduler: GameScheduler,
+    end_run_callback: Any,
+) -> None:
+    def handle_connection(data: Any = None) -> None:
+        payload = data if isinstance(data, dict) else {}
+        game_name_raw = session.get("game")
+        if not isinstance(game_name_raw, str) or not manager.exists(GameName(game_name_raw)):
+            logger.info("Rejecting connection to unknown game %r", game_name_raw)
+            session.pop("game", None)
+            emit("redirect", RedirectNotification(url=url_for("main.serve_main")))
+            return
 
-    join_room(game_name)
-    game = manager.get_game(game_name)
-    if game is None:
-        raise KeyError(f"Game <game:{game_name}> is None")
-    pseudo: Optional[str] = data.get("pseudo")
-    if utils.nickname.is_valid(pseudo):
-        pseudo = utils.nickname.clean(data["pseudo"])
-    if "player" in session:
-        player = session["player"]
-        print(f"Receive <event:connection> from existing player <player:{player}>")
-        if player not in game.players:
-            game.add_player(player, pseudo)
-    else:
-        player, pseudo = game.add_player(nickname=pseudo)
-        session["player"] = player
+        game_name = GameName(game_name_raw)
+        game = manager.get_game(game_name)
+        if game is None:
+            session.pop("game", None)
+            emit("redirect", RedirectNotification(url=url_for("main.serve_main")))
+            return
 
-    print(f"Player <{player}> connected to game <{game_name}> with pseudo <{pseudo}>")
-    leaderboard = game.get_current_leaderboard()
-    emit(
-        "init",
-        InitNotification(
-            player=player,
-            launched=game.launched,
-            pseudo=pseudo,
-            game=game.params.dataset_name,
-            current=game.curr_run_id,
-            runs=game.params.n_runs,
-            diff=game.params.level,
-            game_name=game.map_display_name,
-            leaderboard=leaderboard,
-            pseudos=game.players.nicknames,
-        ),
-    )
-    emit(
-        "new-player",
-        NewPlayerNotification(
-            player=player, pseudo=pseudo, score=game.get_player_score(player)
-        ),
-        broadcast=True,
-        room=game_name,
-    )
+        join_room(game_name)
 
+        raw_pseudo = payload.get("pseudo")
+        pseudo: Pseudo | None = (
+            utils.nickname.clean(raw_pseudo) if utils.nickname.is_valid(raw_pseudo) else None
+        )
 
-@socketio.on("disconnect")
-def leave_game() -> None:
-    if "player" not in session:
-        return
-    player = session["player"]
-    game_name = session["game"]
-    game = manager.get_game(game_name)
-    if game is None:
-        return
-    game.remove_player(player)
-    leave_room(game_name)
-    emit(
-        "player-left",
-        PlayerLeftNotification(player=player),
-        broadcast=True,
-        room=game_name,
-    )
+        existing_player = session.get("player")
+        if isinstance(existing_player, str) and Player(existing_player) in game.players:
+            player = Player(existing_player)
+            if pseudo is not None:
+                game.players.add_nickname(player, pseudo)
+            else:
+                pseudo = game.players.get_nickname(player)
+        else:
+            player, pseudo = game.add_player(nickname=pseudo)
+            session["player"] = player
 
-    print(f"<{player}> disconnected!")
+        logger.info("Player %s (%s) connected to game %s", player, pseudo, game_name)
+        leaderboard = game.get_current_leaderboard()
+        emit(
+            "init",
+            InitNotification(
+                player=player,
+                launched=game.launched,
+                pseudo=pseudo,
+                game=game.params.dataset_name,
+                current=game.curr_run_id,
+                runs=game.n_runs,
+                diff=game.params.level,
+                game_name=game.map_display_name,
+                leaderboard=leaderboard,
+                pseudos={str(k): str(v) for k, v in game.players.nicknames.items()},
+            ),
+        )
+        emit(
+            "new-player",
+            NewPlayerNotification(
+                player=player,
+                pseudo=pseudo,
+                score=game.get_player_score(player),
+            ),
+            to=game_name,
+        )
 
-    if not game.players and not game.params.is_permanent:
-        manager.remove_game(game_name)
-        close_room(game_name)
-        safe_cancel(timers[game_name])
-        del timers[game_name]
-        print(f"Game <{game_name}> was removed!")
+    def handle_disconnect() -> None:
+        player_raw = session.get("player")
+        game_name_raw = session.get("game")
+        if not isinstance(player_raw, str) or not isinstance(game_name_raw, str):
+            return
+
+        player = Player(player_raw)
+        game_name = GameName(game_name_raw)
+        game = manager.get_game(game_name)
+        if game is None:
+            return
+
+        game.remove_player(player)
+        leave_room(game_name)
+        emit(
+            "player-left",
+            PlayerLeftNotification(player=player),
+            to=game_name,
+        )
+        logger.info("Player %s disconnected from game %s", player, game_name)
+
+        if not game.players and not game.params.is_permanent:
+            manager.remove_game(game_name)
+            close_room(game_name)
+            scheduler.clear(game_name)
+            logger.info("Removed empty game %s", game_name)
+            return
+
+        if game.status == GameStatus.RUNNING and game.current.all_answered():
+            scheduler.cancel(game_name)
+            end_run_callback(game_name, game.curr_run_id)
+
+    socketio.on_event("connection", handle_connection)
+    socketio.on_event("disconnect", handle_disconnect)

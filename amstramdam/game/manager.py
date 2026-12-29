@@ -1,114 +1,157 @@
-from collections import Counter
+from __future__ import annotations
 
-from .game import Game
 import random
-from typing import Any, Optional, Generator
+from collections import Counter
+from collections.abc import Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
 from unidecode import unidecode
-from amstramdam.game.types import GameName, AvailableGames
+
 from amstramdam import utils
-from .params import GameParams, GameMetadata
-from ..settings import settings
+from amstramdam.game.game import Game
 
-with open("data/game_names.txt", "r", encoding="utf8", errors="ignore") as f:
-    VALID_GAME_NAMES = {GameName(unidecode(line.rstrip())) for line in f}
+if TYPE_CHECKING:
+    from amstramdam.datasets.catalog import DatasetCatalog
+from amstramdam.game.params import GameMetadata, GameParams
+from amstramdam.game.types import AvailableGame, GameName
+from amstramdam.settings import GameSettings
 
-
-disambig: Counter[GameName] = Counter()
-MANAGER: dict[GameName, Game] = dict()
-
-
-def create_game(
-    dataset_name: str,
-    level: int = 0,
-    is_public: bool = True,
-    precision_mode: bool = False,
-    wait_duration: int = settings.game.wait_duration,
-    force_name: str | None = None,
-    **kwargs: Any,
-) -> tuple[GameName, Game]:
-    name = _assign_name(name=force_name, is_public=is_public)
-    assert name not in MANAGER
-    params = GameParams(
-        dataset_name=dataset_name,
-        level=level,
-        is_public=is_public,
-        precision_mode=precision_mode,
-        wait_duration=wait_duration,
-        **kwargs,
-    )
-    metadata = GameMetadata(name=name)
-    MANAGER[name] = Game(metadata=metadata, params=params)
-    return name, MANAGER[name]
+DEFAULT_GAME_NAMES_PATH = Path("data/game_names.txt")
 
 
-def _assign_name(name: str, is_public: bool = True) -> GameName:
-    if name is not None:
-        name = GameName(name)
-        if name in MANAGER:
-            disambig[name] += 1
-            name = GameName(f"{name}_{disambig[name]}")
-        return name
-    elif not is_public:
-        return GameName(utils.random.generate_random_identifier(12))
-    elif names := VALID_GAME_NAMES - MANAGER.keys():
-        return random.choice(list(names))
-    else:
-        name = random.choice(list(VALID_GAME_NAMES))
-        disambig[name] += 1
-        return GameName(f"{name}_{disambig[name]}")
+def _load_game_names(path: Path) -> set[GameName]:
+    with path.open("r", encoding="utf-8", errors="ignore") as fh:
+        return {GameName(unidecode(line.strip())) for line in fh if line.strip()}
 
 
-def remove_game(name: GameName) -> None:
-    del MANAGER[name]
+class GameManager:
+    """In-memory registry managing active game rooms and their lifecycle."""
 
+    def __init__(
+        self,
+        catalog: DatasetCatalog,
+        game_settings: GameSettings | None = None,
+        game_names_path: Path = DEFAULT_GAME_NAMES_PATH,
+    ) -> None:
+        self._catalog = catalog
+        self._settings = game_settings or GameSettings()
+        self._valid_names: set[GameName] = _load_game_names(game_names_path)
+        self._disambig: Counter[GameName] = Counter()
+        self._games: dict[GameName, Game] = {}
 
-def get_game(name: GameName) -> Optional[Game]:
-    return MANAGER.get(name, None)
-
-
-def iter_games(purge: bool = True) -> Generator[tuple[GameName, Game], None, None]:
-    to_purge = set()
-    for name, game in MANAGER.items():
-        if purge and game.is_expired():
-            to_purge.add(name)
-        else:
-            yield name, game
-    for name in to_purge:
-        remove_game(name)
-
-
-def get_public_games() -> list[AvailableGames]:
-    #  The 'if' clause is a dirty fix for the case 'route to /game/xxx then socketio
-    #  fails'
-    return [
-        dict(
-            name=name,
-            map=game.map_display_name,
-            players=len(game.players),
-            difficulty=game.params.level,
+    def create_game(
+        self,
+        dataset_name: str,
+        level: int = 0,
+        is_public: bool = True,
+        precision_mode: bool = False,
+        wait_duration: int | None = None,
+        force_name: str | None = None,
+        **kwargs: Any,
+    ) -> tuple[GameName, Game]:
+        game_map = self._catalog.load(dataset_name, level)
+        params = GameParams(
+            dataset_name=dataset_name,
+            level=level,
+            is_public=is_public,
+            precision_mode=precision_mode,
+            wait_duration=(
+                wait_duration if wait_duration is not None else self._settings.wait_duration
+            ),
+            **kwargs,
         )
-        for name, game in iter_games()
-        if game.params.is_public and (len(game.players) > 0 or game.params.is_permanent)
-    ]
+        name = self._assign_name(name=force_name, is_public=is_public)
+        metadata = GameMetadata(name=name)
+        game = Game(
+            params=params,
+            metadata=metadata,
+            game_map=game_map,
+            game_settings=self._settings,
+        )
+        self._games[name] = game
+        return name, game
 
+    def create_game_from_params(
+        self, params: GameParams, *, force_name: str | None = None
+    ) -> tuple[GameName, Game]:
+        game_map = self._catalog.load(params.dataset_name, params.level)
+        name = self._assign_name(name=force_name, is_public=params.is_public)
+        metadata = GameMetadata(name=name)
+        game = Game(
+            params=params,
+            metadata=metadata,
+            game_map=game_map,
+            game_settings=self._settings,
+        )
+        self._games[name] = game
+        return name, game
 
-def relaunch_game(name: GameName) -> Game:
-    old_game = MANAGER[name]
-    MANAGER[name] = old_game.clone()  # type: ignore
-    return MANAGER[name]
+    def _assign_name(self, name: str | None, *, is_public: bool = True) -> GameName:
+        if name is not None:
+            candidate = GameName(name)
+            while candidate in self._games:
+                self._disambig[GameName(name)] += 1
+                candidate = GameName(f"{name}_{self._disambig[GameName(name)]}")
+            return candidate
+        if not is_public:
+            while True:
+                candidate = GameName(utils.random.generate_random_identifier(12))
+                if candidate not in self._games:
+                    return candidate
+        available = self._valid_names - self._games.keys()
+        if available:
+            return random.choice(list(available))
+        base = random.choice(list(self._valid_names))
+        self._disambig[base] += 1
+        return GameName(f"{base}_{self._disambig[base]}")
 
+    def remove_game(self, name: GameName) -> None:
+        self._games.pop(name, None)
 
-def exists(name: GameName) -> bool:
-    return name in MANAGER
+    def get_game(self, name: GameName) -> Game | None:
+        return self._games.get(name)
 
+    def exists(self, name: GameName) -> bool:
+        return name in self._games
 
-def get_all_games(include_expired_games: bool = False) -> list[GameName]:
-    purge = not include_expired_games
-    return [name for name, game in iter_games(purge)]
+    def iter_games(self, *, purge: bool = True) -> Iterator[tuple[GameName, Game]]:
+        to_purge: list[GameName] = []
+        for name, game in list(self._games.items()):
+            if purge and game.is_expired():
+                to_purge.append(name)
+            else:
+                yield name, game
+        for name in to_purge:
+            self.remove_game(name)
 
+    def get_public_games(self) -> list[AvailableGame]:
+        return [
+            AvailableGame(
+                name=name,
+                map=game.map_display_name,
+                players=len(game.players),
+                difficulty=game.params.level,
+            )
+            for name, game in self.iter_games()
+            if game.params.is_public and (len(game.players) > 0 or game.params.is_permanent)
+        ]
 
-def get_status() -> str:
-    s = ""
-    for game_id, (name, game) in enumerate(MANAGER.items()):
-        s += f"\nGame {game_id+1}/{len(MANAGER)}: {name}\n" + str(game)
-    return s
+    def relaunch_game(self, name: GameName) -> Game | None:
+        old_game = self._games.get(name)
+        if old_game is None:
+            return None
+        fresh_map = self._catalog.load(old_game.params.dataset_name, old_game.params.level)
+        new_game = old_game.clone(game_map=fresh_map)
+        self._games[name] = new_game
+        return new_game
+
+    def get_all_games(self, *, include_expired: bool = False) -> list[GameName]:
+        return [name for name, _ in self.iter_games(purge=not include_expired)]
+
+    def get_status(self) -> str:
+        lines = [
+            f"\nGame {idx}/{len(self._games)}: {name}\n{game}"
+            for idx, (name, game) in enumerate(self._games.items(), start=1)
+        ]
+        return "".join(lines)

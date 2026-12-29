@@ -1,149 +1,174 @@
-from amstramdam import app, socketio, timers, manager
-from flask import session
-from flask_socketio import emit
+from __future__ import annotations
 
-from .types import GameEndNotification, GameEndPayload
-from .utils import safe_cancel, wait_and_run
-from ..game.types import GameName, Coordinates
+import logging
+from collections.abc import Callable
+from typing import Any
 
+from flask import Flask, session
+from flask_socketio import SocketIO, emit
 
-def terminate_game(game_name: GameName) -> None:
-    game = manager.get_game(game_name)
-    if game is None or not game.done:
-        return
-    game.terminate()
-    payload = GameEndPayload(
-        leaderboard=game.get_current_leaderboard(),
-        full=game.get_final_results(),  # TODO: remove useless data
-    )
-    with app.test_request_context("/"):
-        status = game.status
-        print(
-            f"Ending game <{game_name}> (emitting <event:status-update> "
-            f"with status={status})"
-        )
-        socketio.emit(
-            "status-update",
-            GameEndNotification(status=status, payload=payload),
-            room=game_name,
-        )
-        manager.relaunch_game(game_name)
+from amstramdam.events.scheduler import GameScheduler
+from amstramdam.events.types import GameEndNotification, GameEndPayload
+from amstramdam.game.manager import GameManager
+from amstramdam.game.status import GameStatus
+from amstramdam.game.types import GameName, Player
+
+logger = logging.getLogger(__name__)
+
+LAUNCH_COUNTDOWN_SECONDS = 3
 
 
-def end_game(game_name: GameName, run_id: int) -> None:
-    # global game
-    game = manager.get_game(game_name)
-    if game is None or game.curr_run_id != run_id or game.done:
-        return
-    print(f"Ending run {game.curr_run_id+1}")
-    with app.test_request_context("/"):
-        # 1: get current place
-        (city_name, hint), (lon, lat) = game.current.place
-        answer = dict(name=city_name, lon=lon, lat=lat)
-
-        # 2: end game
-        records = game.current.records
-        results, done = game.end()
-        payload = dict(
-            results=records,
-            answer=answer,
+def register_game_events(
+    socketio: SocketIO,
+    app: Flask,
+    manager: GameManager,
+    scheduler: GameScheduler,
+) -> Callable[[GameName, int], None]:
+    def terminate_game(game_name: GameName) -> None:
+        game = manager.get_game(game_name)
+        if game is None or not game.done:
+            return
+        game.terminate()
+        payload = GameEndPayload(
             leaderboard=game.get_current_leaderboard(),
-            done=done,
+            full=game.get_final_results(),
         )
-        socketio.emit(
-            "status-update",
-            dict(status=game.status, payload=payload),
-            room=game_name,
-        )
+        with app.app_context():
+            logger.info("Ending game %s", game_name)
+            socketio.emit(
+                "status-update",
+                GameEndNotification(status=str(game.status), payload=payload),
+                to=game_name,
+            )
+            manager.relaunch_game(game_name)
 
-        # 3: continue?
-        if done:
-            timers[game_name] = wait_and_run(game.params.wait_duration, terminate_game, game_name)
-        else:
-            timers[game_name] = wait_and_run(
-                game.params.wait_duration, launch_run, game_name, game.curr_run_id
+    def end_run(game_name: GameName, run_id: int) -> None:
+        game = manager.get_game(game_name)
+        if (
+            game is None
+            or game.curr_run_id != run_id
+            or game.done
+            or game.status != GameStatus.RUNNING
+        ):
+            return
+        logger.debug("Ending run %d for game %s", game.curr_run_id + 1, game_name)
+        with app.app_context():
+            (city_name, _hint), (lon, lat) = game.current.place
+            answer = {"name": city_name, "lon": lon, "lat": lat}
+            records = game.current.records
+            _results, done = game.end()
+            payload = {
+                "results": records,
+                "answer": answer,
+                "leaderboard": game.get_current_leaderboard(),
+                "done": done,
+            }
+            socketio.emit(
+                "status-update",
+                {"status": str(game.status), "payload": payload},
+                to=game_name,
             )
 
+            if done:
+                scheduler.schedule(game_name, game.params.wait_duration, terminate_game, game_name)
+            else:
+                scheduler.schedule(
+                    game_name,
+                    game.params.wait_duration,
+                    launch_run,
+                    game_name,
+                    game.curr_run_id,
+                )
 
-def launch_run(game_name: GameName, run_id: int) -> None:
-    # global duration_thread
-    game = manager.get_game(game_name)
-    if game is None or game.curr_run_id != run_id:
-        return
-    print(f"Launching run {game.curr_run_id+1} for game <{game_name}>")
-    with app.test_request_context("/"):
-        hint = game.launch_run()
-        payload = dict(hint=hint, current=game.curr_run_id, total=game.params.n_runs)
-        print(f"Hint is '{hint}'")
-        socketio.emit(
+    def launch_run(game_name: GameName, run_id: int) -> None:
+        game = manager.get_game(game_name)
+        if game is None or game.curr_run_id != run_id or game.done:
+            return
+        logger.debug("Launching run %d for game %s", game.curr_run_id + 1, game_name)
+        with app.app_context():
+            hint = game.launch_run()
+            payload = {"hint": hint, "current": game.curr_run_id, "total": game.n_runs}
+            socketio.emit(
+                "status-update",
+                {"status": str(game.status), "payload": payload},
+                to=game_name,
+            )
+            scheduler.schedule(
+                game_name, game.current.duration, end_run, game_name, game.curr_run_id
+            )
+
+    def handle_launch() -> None:
+        game_name_raw = session.get("game")
+        player_raw = session.get("player")
+        if not isinstance(game_name_raw, str) or not isinstance(player_raw, str):
+            return
+
+        game_name = GameName(game_name_raw)
+        game = manager.get_game(game_name)
+        if game is None or game.launched:
+            return
+
+        game.launch()
+        payload = {
+            "game": game.params.dataset_name,
+            "runs": game.n_runs,
+            "diff": game.params.level,
+            "by": player_raw,
+            "small_scale": game.small_scale,
+        }
+        emit(
             "status-update",
-            dict(status=game.status, payload=payload),
-            room=game_name,
+            {"status": str(game.status), "payload": payload},
+            to=game_name,
+        )
+        scheduler.schedule(
+            game_name, LAUNCH_COUNTDOWN_SECONDS, launch_run, game_name, game.curr_run_id
         )
 
-        timers[game_name] = wait_and_run(
-            game.current.duration, end_game, game_name, game.curr_run_id
-        )
+    def handle_guess(data: Any) -> None:
+        if not isinstance(data, dict):
+            return
+        game_name_raw = session.get("game")
+        player_raw = session.get("player")
+        if not isinstance(game_name_raw, str) or not isinstance(player_raw, str):
+            return
 
+        game_name = GameName(game_name_raw)
+        player = Player(player_raw)
+        game = manager.get_game(game_name)
+        if game is None or game.status != GameStatus.RUNNING:
+            return
+        if player not in game.players or game.current.has_answered(player):
+            return
 
-@socketio.on("launch")
-def launch_game() -> None:
-    game_name = session["game"]
-    player = session.get("player")
-    if player is None:
-        return
-
-    game = manager.get_game(game_name)
-    if game is None:
-        return
-    game.launch()  # GameRun(players)
-    payload = dict(
-        game=game.params.dataset_name,
-        runs=game.params.n_runs,
-        diff=game.params.level,
-        by=player,
-        small_scale=game.small_scale,
-    )
-    emit(
-        "status-update",
-        dict(status=game.status, payload=payload),
-        broadcast=True,
-        room=game_name,
-    )
-
-    wait_and_run(3, launch_run, game_name, game.curr_run_id)
-
-
-@socketio.on("guess")
-def process_guess(data: Coordinates) -> None:
-    # global duration_thread
-    game_name = session["game"]
-    game = manager.get_game(game_name)
-    player = session.get("player")
-    if player is None or game is None:
-        return
-
-    # player = data["player"]
-    print("Receiving guess from", player)
-    lon, lat = data["lon"], data["lat"]
-    res, done = game.current.process_answer((lon, lat), player)
-    res["total_score"] = (
-        game.scores[player] + res["score"]
-    )  # We need to add res["score"] between game.scores isn't updated yet
-    # emit("log", f"Player <{player}> has scored {res['score']} points", broadcast=True,
-    # room=game_name)
-    emit(
-        "new-guess",
-        dict(player=player, dist=res["dist"], delta=res["delta"], score=res["score"]),
-        broadcast=True,
-        room=game_name,
-    )
-    emit("score", res, json=True)
-    if done:
         try:
-            print(f"Interrupting run {game.curr_run_id+1}\n")
-            safe_cancel(timers[game_name])
-        except AttributeError:
-            pass
+            lon = float(data["lon"])
+            lat = float(data["lat"])
+            record, run_done = game.current.process_answer((lon, lat), player)
+        except (KeyError, TypeError, ValueError) as exc:
+            logger.warning("Ignoring invalid guess from %s: %s", player, exc)
+            return
 
-        end_game(game_name, game.curr_run_id)
+        score_payload: dict[str, Any] = {
+            **record,
+            "total_score": game.scores[player] + record["score"],
+        }
+        emit(
+            "new-guess",
+            {
+                "player": player,
+                "dist": record["dist"],
+                "delta": record["delta"],
+                "score": record["score"],
+            },
+            to=game_name,
+        )
+        emit("score", score_payload)
+
+        if run_done:
+            scheduler.cancel(game_name)
+            end_run(game_name, game.curr_run_id)
+
+    socketio.on_event("launch", handle_launch)
+    socketio.on_event("guess", handle_guess)
+    return end_run

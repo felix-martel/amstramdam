@@ -1,2 +1,3 @@
-import amstramdam.utils.random as random
-import amstramdam.utils.nickname as nickname
+from amstramdam.utils import nickname, random
+
+__all__ = ["nickname", "random"]

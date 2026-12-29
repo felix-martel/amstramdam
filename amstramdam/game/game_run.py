@@ -1,69 +1,23 @@
-from typing import Iterable, Optional
-import time
-import pandas as pd
+from __future__ import annotations
 
+import logging
+import time
 from collections import defaultdict
-from .geo import Point, distance
-from .types import (
-    Hint,
-    Player,
-    PlayerList,
+
+from amstramdam.game.geo import Point, distance, normalize_coordinates
+from amstramdam.game.types import (
+    Answer,
     Coordinates,
     CoordinatesTuple,
-    Callback,
-    Answer,
+    PlaceToGuess,
+    Player,
     Record,
     RunResults,
-    GameRunParams,
 )
 
+logger = logging.getLogger(__name__)
 
-PlaceToGuess = tuple[Hint, Point]
-
-
-def capit(s: str) -> str:
-    stopwords = {"en", "le", "la", "les", "d", "de", "du", "des", "sur"}
-    if s.lower() in stopwords:
-        return s
-    return s[0].upper() + s[1:]
-
-
-def reaccent(name: str) -> str:
-    name = name.lower()
-    seps = {" ", "-", "'"}
-    for sep in seps:
-        name = sep.join([capit(word) for word in name.split(sep)])
-    return capit(name)
-
-
-def clean_city(city: str) -> str:
-    if city.isupper():
-        return reaccent(city)
-    return city
-
-
-def load_cities(
-    fname: str = "data/places.world.csv", min_pop: int = 0
-) -> Iterable[PlaceToGuess]:
-    df = pd.read_csv(fname)
-    if "country" not in df.columns:
-        df["country"] = ""
-    if "dept" in df.columns:
-        idf = {"75", "78", "91", "92", "93", "94", "95"}
-        is_idf = df.dept.isin(idf)
-        mask = (~is_idf & (df.population > min_pop)) | (
-            is_idf & (df.population > 3 * min_pop)
-        )
-        df = df[mask]
-    else:
-        df = df[df.population > min_pop]
-    return {
-        ((clean_city(city), country), Point(lon, lat))
-        for city, country, lon, lat in zip(df.name, df.country, df.lon, df.lat)
-    }
-
-
-MSG_TEMPLATE: str = """Distance: {dist:.1f}km (+{sd:.0f} pts)
+MSG_TEMPLATE = """Distance: {dist:.1f}km (+{sd:.0f} pts)
 Time: {delta:.2f}s (+{st:.0f} pts)
 
 Score: +{score} pts
@@ -71,36 +25,36 @@ Score: +{score} pts
 
 
 class GameRun:
-    SCORE_MULTIPLIER = 1000
+    """State and scoring logic for a single round of a game."""
 
     def __init__(
         self,
-        players: PlayerList,
+        players: set[Player],
         place: PlaceToGuess,
-        forbidden: Optional[bool] = None,
-        dist_param: Optional[int] = None,
-        time_param: Optional[int] = None,
-        duration: Optional[int] = None,
+        *,
+        score_multiplier: int = 1_000,
+        dist_param: float = 500.0,
+        time_param: float = 5.0,
+        duration: int = 10,
         precision_mode: bool = False,
-        non_linear: bool = False,
+        non_linear: bool = True,
     ) -> None:
-        self.players: PlayerList = players
+        self.players: set[Player] = players
+        self.place: PlaceToGuess = place
+        self.score_multiplier = score_multiplier
+        self.dist_param = max(float(dist_param), 1e-6)
+        self.time_param = max(float(time_param), 1e-6)
+        self.duration = duration
+        self.precision_mode = precision_mode
+        self.non_linear = non_linear
+
         self.scores: defaultdict[Player, float] = defaultdict(float)
         self.messages: defaultdict[Player, str] = defaultdict(str)
         self.distances: defaultdict[Player, float] = defaultdict(float)
         self.durations: defaultdict[Player, float] = defaultdict(float)
         self.records: list[Record] = []
-
-        self.time_param: int = 5 if time_param is None else time_param
-        self.dist_param: int = 500 if dist_param is None else dist_param
-        self.duration: int = 10 if duration is None else duration
-        self.precision_mode = precision_mode
-
-        self.place = place
-        self.start: Optional[float] = None
-        self.dones: defaultdict[Player, bool] = defaultdict(lambda: False)
-        self.callback: Optional[Callback] = None
-        self.non_linear = non_linear
+        self.answered: set[Player] = set()
+        self.start: float | None = None
 
     def display(self) -> str:
         (city, hint), _ = self.place
@@ -108,74 +62,58 @@ class GameRun:
             return f"{city} ({hint})"
         return city
 
-    def launch(self, callback: Optional[Callback] = None) -> str:
-        self.on_run_start(callback)
+    def launch(self) -> str:
+        self.start = time.monotonic()
+        logger.debug("Run started for %s", self.display())
         return self.display()
 
     def time_score(self, delta: float) -> float:
         if self.precision_mode:
-            return 0
-        return max(0, 1 - (delta / self.time_param))
+            return 0.0
+        return max(0.0, 1.0 - (delta / self.time_param))
 
     def non_linear_bonus(self, dist: float) -> float:
-        # Max bonus as a fraction of the score multiplier (so +200 bonus for a 0km
-        # distance with the standard 1000km)
-        t = 0.2 * self.SCORE_MULTIPLIER
-        # Last n kilometers for the non-linear bonus
-        g = 0.2 * self.dist_param
-        return (t / g**2) * max(0, g - dist) ** 2
+        max_bonus = 0.2 * self.score_multiplier
+        bonus_radius = 0.2 * self.dist_param
+        return (max_bonus / bonus_radius**2) * max(0.0, bonus_radius - dist) ** 2
 
-    def dist_score(self, dist: float, non_linear: Optional[bool] = None) -> float:
-        s = self.SCORE_MULTIPLIER * max(0, 1 - (dist / self.dist_param))
-        if (non_linear is True) or self.non_linear:
-            return s + self.non_linear_bonus(dist)
-        return s
+    def dist_score(self, dist: float, *, non_linear: bool | None = None) -> float:
+        base = self.score_multiplier * max(0.0, 1.0 - (dist / self.dist_param))
+        use_non_linear = self.non_linear if non_linear is None else non_linear
+        if use_non_linear:
+            return base + self.non_linear_bonus(dist)
+        return base
 
     @property
     def results(self) -> RunResults:
-        return dict(
-            scores=self.scores,
-            messages=self.messages,
-            distances=self.distances,
-            durations=self.durations,
-        )
+        return {
+            "scores": self.scores,
+            "messages": self.messages,
+            "distances": self.distances,
+            "durations": self.durations,
+        }
 
-    def on_run_start(self, callback: Optional[Callback] = None) -> None:
-        print("\ngame.on_run_start()\n")
-        self.start = time.time()
-        self.callback = callback
+    def has_answered(self, player: Player) -> bool:
+        return player in self.answered
 
-    def on_run_end(self) -> Point:
-        print(f"Game done, right answer was: {self.place[1]}")
-        return self.place[1]
+    def all_answered(self) -> bool:
+        return bool(self.players) and all(p in self.answered for p in self.players)
 
-    def get_params(self) -> GameRunParams:
-        """So you can re-create a new GameRun with
-        game2 = GameRun(**game1.get_params())"""
-        return dict(
-            players=set(self.players),
-            dist_param=self.dist_param,
-            time_param=self.time_param,
-            duration=self.duration,
-        )
-
-    def process_answer(
-        self, guess: CoordinatesTuple, player: Player
-    ) -> tuple[Record, bool]:
+    def process_answer(self, guess: CoordinatesTuple, player: Player) -> tuple[Record, bool]:
         if player not in self.players:
-            raise KeyError(f"Unknown player: '{player}'")
+            raise KeyError(f"Unknown player: {player!r}")
         if self.start is None:
-            raise ValueError(
-                f"Can't process answer for player {player} until the game starts."
-            )
+            raise ValueError(f"Cannot process answer for {player!r} before run starts")
+        if player in self.answered:
+            raise ValueError(f"Player {player!r} already answered this run")
 
-        (main_name, hint), ref = self.place
-        delta = time.time() - self.start
-        dist = distance(ref, guess)
+        normalized_guess = normalize_coordinates(guess[0], guess[1])
+        (main_name, _hint), ref = self.place
+        delta = max(0.0, time.monotonic() - self.start)
+        dist = distance(ref, normalized_guess)
 
         sd = self.dist_score(dist)
         st = sd * self.time_score(delta)
-
         score = round(st + sd)
         msg = MSG_TEMPLATE.format(dist=dist, delta=delta, st=st, sd=sd, score=score)
 
@@ -184,21 +122,21 @@ class GameRun:
         self.scores[player] = score
         self.messages[player] = msg
 
-        res = Record(
+        record = Record(
             dist=dist,
             delta=delta,
             score=score,
             msg=msg,
-            guess=Coordinates(lon=guess[0], lat=guess[1]),
-            answer=Answer(lon=ref[0], lat=ref[1], name=main_name),
+            guess=Coordinates(lon=normalized_guess[0], lat=normalized_guess[1]),
+            answer=Answer(lon=ref.lon, lat=ref.lat, name=main_name),
             player=player,
             st=st,
             sd=sd,
         )
-        self.records.append(res)
-        self.dones[player] = True
+        self.records.append(record)
+        self.answered.add(player)
 
-        game_done = all(self.dones[p] for p in self.players)
-        if game_done:
-            self.on_run_end()
-        return res, game_done
+        run_done = self.all_answered()
+        if run_done:
+            logger.debug("Run finished; right answer was %s", Point(ref.lon, ref.lat))
+        return record, run_done

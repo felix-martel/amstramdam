@@ -1,4 +1,4 @@
-from .dataloader import Dataloader
+from amstramdam.datasets.catalog import DatasetCatalog
+from amstramdam.datasets.game_map import GameMap
 
-
-dataloader = Dataloader("datasets.json")
+__all__ = ["DatasetCatalog", "GameMap"]

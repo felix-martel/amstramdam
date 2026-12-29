@@ -1,147 +1,194 @@
-import json
+from __future__ import annotations
+
+import math
 import random
-from pathlib import Path
-from typing import TypeVar, Any, Optional
 from collections import Counter
+from typing import Any
 
 from amstramdam.datasets.types import (
     BoundingBoxArray,
     DatasetGeometry,
-    JsonifiedPoint,
     JsonifiedDataset,
+    JsonifiedPoint,
+    PlaceRow,
 )
-from amstramdam.game.game_run import PlaceToGuess
 from amstramdam.game.geo import Point, distance
-from amstramdam.datasets.dataframe import UnifiedDataFrame
-
-T = TypeVar("T")
+from amstramdam.game.types import PlaceToGuess
 
 
-def arg_or_default(value: Optional[T], default: T) -> T:
-    if value is None:
+def _parse_int(value: Any, default: int = 0) -> int:
+    if value is None or value == "":
         return default
-    return value
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_float(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
 
 
 class GameMap:
+    """A single playable dataset + difficulty level."""
+
     def __init__(
         self,
+        *,
         name: str,
         map_id: str,
-        udf: UnifiedDataFrame,
-        harshness: Optional[float] = None,
-        weights: Optional[list[float]] = None,
+        columns: tuple[str, ...],
+        raw_rows: list[dict[str, Any]],
+        col_place: str = "city",
+        col_hint: str = "admin",
+        col_lon: str = "lng",
+        col_lat: str = "lat",
+        col_group: str = "group",
+        col_rank: str = "population",
+        use_hint: bool = True,
+        single_group: bool = False,
+        harshness: float = 0.7,
+        weights: list[float] | None = None,
         min_group: int = 0,
-        max_group: Optional[int] = None,
+        max_group: int | None = None,
         tiles: str = "flat",
-        map_borders: bool = False,
-        map_borders_file: Optional[str] = None,
-        map_borders_filter_key: Optional[str] = None,
-        map_borders_filter_value: Optional[str] = None,
-        **extra_params: Any
+        borders: dict[str, Any] | None = None,
     ) -> None:
         self.name = name
         self.map_id = map_id
-        self.df = udf
-        self.counts: Counter[int] = Counter(udf.group)
+        self.columns = columns
+        self.raw_rows = raw_rows
+        self.converter = {
+            "place": col_place,
+            "hint": col_hint,
+            "lon": col_lon,
+            "lat": col_lat,
+            "group": col_group,
+            "rank": col_rank,
+        }
+        col_set = set(columns)
+        self.use_hint = use_hint and col_hint in col_set
+        self.single_group = single_group or col_group not in col_set
+
+        places: list[PlaceRow] = []
+        for row in raw_rows:
+            lon = _parse_float(row.get(col_lon))
+            lat = _parse_float(row.get(col_lat))
+            if lon is None or lat is None:
+                continue
+            place_name = str(row.get(col_place, "")).strip()
+            hint_val = str(row.get(col_hint, "")).strip() if self.use_hint else ""
+            group_val = 0 if self.single_group else _parse_int(row.get(col_group), default=0)
+            places.append(
+                PlaceRow(place=place_name, hint=hint_val, lon=lon, lat=lat, group=group_val)
+            )
+        self.places: tuple[PlaceRow, ...] = tuple(places)
+
+        self.counts: Counter[int] = Counter(row.group for row in self.places)
         self.min_group = min_group
-        if max_group is None:
-            max_group = self.df.group.max()
-        self.max_group = max_group
-        # Samping weights
-        self._weights: list[float] = arg_or_default(weights, [1.0] * len(self.counts))
-        self.weights = self.normalize_weights(self._weights)
+        self.max_group = (
+            max_group if max_group is not None else (max(self.counts.keys()) if self.counts else 0)
+        )
 
-        self.harshness = arg_or_default(harshness, 0.7)
-        self.bbox = self.get_bounding_box()
-        self.char_dist = self.get_characteristic_distance()
+        raw_weights = weights if weights is not None else [1.0] * max(len(self.counts), 1)
+        self.weights: dict[int, float] = self._normalize_weights(raw_weights)
+        self.harshness = harshness
+        self.bbox: BoundingBoxArray = self._compute_bounding_box()
+        self.char_dist: float = self._compute_characteristic_distance()
         self.tiles = tiles
+        self.borders = borders
 
-        self.borders = self.load_borders(
-            filename=map_borders_file,
-            filter_key=map_borders_filter_key,
-            filter_value=map_borders_filter_value,
-        ) if map_borders and map_borders_file is not None else None
+    def __len__(self) -> int:
+        return len(self.places)
 
-    def load_borders(self, filename: str, filter_value: Optional[str], filter_key: Optional[str] = "code") -> Optional[dict[str, Any]]:
-        path = Path(filename)
-        if not path.exists():
-            return None
-        features = json.loads(path.read_text())
-        if filter_value is None or filter_key is None:
-            return features
-        filtered = [
-            feature
-            for feature in features["features"]
-            if feature["properties"].get(filter_key, None) == filter_value
-        ]
-        return filtered[0] if len(filtered) else None
-
-    def get_bounding_box(self) -> BoundingBoxArray:
-        return [
-            [self.df.lat.max(), self.df.lon.min()],
-            [self.df.lat.min(), self.df.lon.max()],
-        ]
-
-    def get_characteristic_distance(self) -> float:
-        north_west, south_east = self.bbox
-        p1 = Point.from_latlon(*north_west)
-        p2 = Point.from_latlon(*south_east)
-
-        return distance(p1, p2)
+    @property
+    def sampleable_count(self) -> int:
+        return sum(
+            count for group, count in self.counts.items() if self.weights.get(group, 0.0) > 0.0
+        )
 
     @property
     def distance(self) -> float:
-        return self.char_dist ** self.harshness
+        return float(self.char_dist**self.harshness)
+
+    def _normalize_weights(self, weights: list[float]) -> dict[int, float]:
+        cropped = weights[self.min_group : self.max_group + 1]
+        weighted = [
+            (group, float(w) * self.counts.get(group, 0))
+            for group, w in enumerate(cropped, start=self.min_group)
+        ]
+        total = sum(weight for _, weight in weighted)
+        if total <= 0.0:
+            return {}
+        return {group: weight / total for group, weight in weighted if weight > 0.0}
+
+    def _compute_bounding_box(self) -> BoundingBoxArray:
+        if not self.places:
+            return [[0.0, 0.0], [0.0, 0.0]]
+        max_lat = max(p.lat for p in self.places)
+        min_lat = min(p.lat for p in self.places)
+        min_lon = min(p.lon for p in self.places)
+        max_lon = max(p.lon for p in self.places)
+        return [[max_lat, min_lon], [min_lat, max_lon]]
+
+    def _compute_characteristic_distance(self) -> float:
+        north_west, south_east = self.bbox
+        p1 = Point.from_latlon(north_west[0], north_west[1])
+        p2 = Point.from_latlon(south_east[0], south_east[1])
+        return distance(p1, p2)
 
     def get_geometry(self, max_points: int = 400) -> DatasetGeometry:
-        data = self.df
-        if max_points > 0:
-            data = data.sample(min(max_points, len(data)))
-        points = [self.jsonify_point(p) for p in data.to_dict("records")]
-        return dict(
-            dataset=self.name,
-            bbox=self.bbox,
-            points=points,
-            stats=dict(),  # <- TODO
-        )
-
-    def normalize_weights(self, weights: list[float]) -> Counter[int]:
-        # Crop weights above and below max group
-        weights = weights[slice(self.min_group, self.max_group + 1)]
-        weights = [w * self.counts[group] for group, w in enumerate(weights)]
-        return Counter(
-            {group: weight / sum(weights) for group, weight in enumerate(weights)}
-        )
+        rows = list(self.places)
+        if max_points > 0 and len(rows) > max_points:
+            rows = random.sample(rows, max_points)
+        points: list[JsonifiedPoint] = [
+            {
+                "coords": (p.lat, p.lon),
+                "data": {"rank": p.group, "group": p.group},
+            }
+            for p in rows
+        ]
+        return {
+            "dataset": self.name,
+            "bbox": self.bbox,
+            "points": points,
+            "stats": {},
+        }
 
     def jsonify_dataset(self) -> JsonifiedDataset:
-        records = list(self.df.to_dict("records", renamed=False))
-        return dict(
-            dataset=self.name,
-            points=records,
-            bbox=self.bbox,
-            columns=list(self.df.columns),
-            converter=self.df.converter,
-        )
+        return {
+            "dataset": self.name,
+            "points": list(self.raw_rows),
+            "bbox": self.bbox,
+            "columns": list(self.columns),
+            "converter": dict(self.converter),
+        }
 
-    def jsonify_point(self, point: dict[str, Any]) -> JsonifiedPoint:
-        return dict(
-            coords=(point["lat"], point["lon"]),
-            data=dict(rank=point["group"], group=point["group"]),
-        )
+    def sample(self, k: int) -> list[PlaceToGuess]:
+        """Weighted sample of up to `k` distinct places without replacement."""
+        eligible: list[tuple[PlaceRow, float]] = []
+        for place in self.places:
+            if place.group < self.min_group or place.group > self.max_group:
+                continue
+            weight = self.weights.get(place.group, 0.0)
+            if weight > 0.0:
+                eligible.append((place, weight))
 
-    def guessify_point(self, point: dict[str, Any]) -> PlaceToGuess:
-        return (str(point["place"]), point["hint"]), Point(point["lon"], point["lat"])
+        if not eligible:
+            raise ValueError(f"Dataset {self.map_id!r} has no sampleable points")
 
-    def sample(self, k: int, verbose: bool = True) -> list[PlaceToGuess]:
-        mask = self.df.group >= self.min_group
-        if self.max_group is not None:
-            mask = mask & (self.df.group <= self.max_group)
-        probabilities = [self.weights[group] for group in self.df[mask].group]
-        points = (
-            self.df[mask]
-            .sample(k, replace=False, weights=probabilities)
-            .to_dict("records")
-        )
-        random.shuffle(points)
-        return [self.guessify_point(point) for point in points]
+        count = min(k, len(eligible))
+        # Efraimidis-Spirakis algorithm in log-space (exact weighted sampling without replacement).
+        keyed = [
+            (math.log(max(random.random(), 1e-300)) / weight, place) for place, weight in eligible
+        ]
+        keyed.sort(key=lambda pair: pair[0], reverse=True)
+        chosen = [place for _, place in keyed[:count]]
+        random.shuffle(chosen)
+        return [((p.place, p.hint), Point(p.lon, p.lat)) for p in chosen]

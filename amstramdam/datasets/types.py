@@ -1,37 +1,20 @@
-from typing import TypedDict, Optional, Union, Literal, Any
-import pandas as pd
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, TypedDict
 
 
-class Filter(TypedDict, total=False):
+class FilterSpec(TypedDict, total=False):
     column: str
     method: str
-    values: Union[list, tuple, set]
-
-
-Mask = Optional[pd.DataFrame]
-Rank = Union[int, Literal["all"]]
-
-PointCreationRecord = dict[str, Any]
-PointUpdateRecord = dict[str, Any]
-
-GuessRecord = tuple[tuple[str, str], "Point"]
+    values: Any
 
 
 class PointChangeRecords(TypedDict, total=False):
-    create: list[PointCreationRecord]
-    update: dict[str, PointUpdateRecord]
+    create: list[dict[str, Any]]
+    update: dict[str, dict[str, Any]]
     output: str
-
-
-class DatasetDescriptor(TypedDict, total=True):
-    pass
-
-
-class DatasetDescriptorWithGroup(DatasetDescriptor):
-    group: int
-
-
-DatasetParams = dict[str, Any]
+    auth: str
 
 
 class LevelDescription(TypedDict):
@@ -47,18 +30,15 @@ class DatasetInformation(TypedDict):
 
 
 class DatasetGroup(TypedDict):
-    maps: list[DatasetParams]
-    group: str
+    group: str | None
+    maps: list[dict[str, Any]]
 
 
 class FilteredDatasetGroup(TypedDict):
+    group: str | None
     maps: list[DatasetInformation]
-    group: str
 
 
-GroupedDatasets = list[DatasetGroup]  # list[dict[str, DatasetParams]]
-FilteredGroupedDatasets = list[FilteredDatasetGroup]
-FlattenedDatasets = dict[str, DatasetParams]
 BoundingBoxArray = list[list[float]]
 
 
@@ -76,18 +56,21 @@ class DatasetGeometry(TypedDict):
     dataset: str
     bbox: BoundingBoxArray
     points: list[JsonifiedPoint]
-    stats: dict[Any, Any]
+    stats: dict[str, Any]
 
 
 class JsonifiedDataset(TypedDict):
     dataset: str
-    points: list[Any]
+    points: list[dict[str, Any]]
     bbox: BoundingBoxArray
     columns: list[str]
     converter: dict[str, str]
 
 
-Weight = float
-GroupWeights = list[Weight]
-LevelWeights = list[GroupWeights]
-MapWeights = list[LevelWeights]
+@dataclass(frozen=True, slots=True)
+class PlaceRow:
+    place: str
+    hint: str
+    lon: float
+    lat: float
+    group: int

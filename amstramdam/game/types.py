@@ -1,23 +1,19 @@
-from typing import (
-    Optional,
-    Any,
-    Callable,
-    TypedDict,
-    Mapping,
-    NewType,
-    Union,
-    Literal,
-)
-from datetime import datetime
+from __future__ import annotations
 
-Hint = tuple[str, Optional[str]]
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any, Literal, NewType, TypedDict
+
+if TYPE_CHECKING:
+    from amstramdam.game.geo import Point
+
+Hint = tuple[str, str]
 GameName = NewType("GameName", str)
 Player = NewType("Player", str)
 Pseudo = NewType("Pseudo", str)
-PlayerList = set[Player]
 CoordinatesTuple = tuple[float, float]
+PlaceToGuess = tuple[Hint, "Point"]
 Callback = Callable[..., Any]
-MetricSummary = Union[float, Literal["-"]]
+MetricSummary = float | Literal["-"]
 
 
 class Coordinates(TypedDict):
@@ -60,57 +56,16 @@ class PlayerFinalResult(TypedDict):
     score: float
 
 
-class GameRunParams(TypedDict):
-    players: set[Player]
-    dist_param: int
-    time_param: int
-    duration: int
-
-
-class GameMetrics(TypedDict):
-    distance: Mapping[Player, list[float]]
-    delay: Mapping[Player, list[float]]
-
-#
-# class GameParams(GameRunParams):
-#     n_run: int
-#     map: str
-#     nicknames: dict[Player, Pseudo]
-#     wait_time: int
-#     difficulty: int
-#     is_public: bool
-#     is_permanent: bool
-#     creation_date: datetime
-#     allow_zoom: bool
-#     precision_mode: bool
-
-
-class FullGameRunParams(GameRunParams):
-    precision_mode: bool
-    non_linear: bool
-
-
 class GameFinalResults(TypedDict):
     records: list[list[dict[str, Any]]]
     places: list[PlaceDict]
 
 
-class AvailableGames(TypedDict):
+class AvailableGame(TypedDict):
     name: GameName
     map: str
     players: int
-    difficulty: float
-
-
-class FilledGameParams(TypedDict):
-    map: str
-    duration: int
-    zoom: bool
-    runs: int
-    wait_time: int
     difficulty: int
-    public: bool
-    precision_mode: bool
 
 
 Leaderboard = list[PlayerFinalResult]

@@ -1,85 +1,106 @@
-from typing import Optional
+from __future__ import annotations
 
-from amstramdam import socketio, manager
+import logging
+from typing import Any
+
 from flask import session, url_for
-from flask_socketio import emit
+from flask_socketio import SocketIO, emit
 
+from amstramdam import utils
 from amstramdam.events.types import (
     ChatMessage,
-    NameChangePayload,
-    NewNameNotification,
-    PartialGameParams,
     GameChangeNotification,
+    NewNameNotification,
 )
-from amstramdam.game.params_handler import merge_params
+from amstramdam.game.manager import GameManager
+from amstramdam.game.params import parse_game_params
 from amstramdam.game.types import GameName, Player
-from amstramdam import utils
+from amstramdam.settings import Settings
+
+logger = logging.getLogger(__name__)
+
+MAX_CHAT_MESSAGE_LENGTH = 500
 
 
-@socketio.on("chat:send")
-def process_chat_message(message: str) -> None:
-    game_name: Optional[GameName] = session.get("game")
-    author: Optional[Player] = session.get("player")
-    if author is None or game_name is None:
-        return
-    emit(
-        "chat:new",
-        ChatMessage(author=author, message=message),
-        json=True,
-        broadcast=True,
-        room=game_name,
-    )
+def register_user_events(
+    socketio: SocketIO,
+    manager: GameManager,
+    settings: Settings,
+) -> None:
+    def handle_chat_message(message: Any) -> None:
+        game_name_raw = session.get("game")
+        author_raw = session.get("player")
+        if (
+            not isinstance(game_name_raw, str)
+            or not isinstance(author_raw, str)
+            or not isinstance(message, str)
+        ):
+            return
+        cleaned = message.strip()
+        if not cleaned:
+            return
+        cleaned = cleaned[:MAX_CHAT_MESSAGE_LENGTH]
+        emit(
+            "chat:new",
+            ChatMessage(author=author_raw, message=cleaned),
+            to=game_name_raw,
+        )
 
+    def handle_name_change(data: Any) -> None:
+        if not isinstance(data, dict):
+            return
+        game_name_raw = session.get("game")
+        player_raw = session.get("player")
+        if not isinstance(game_name_raw, str) or not isinstance(player_raw, str):
+            return
 
-@socketio.on("name-change")
-def update_nickname(data: NameChangePayload) -> None:
-    game_name: GameName = session["game"]
-    player: Optional[Player] = session.get("player")
-    game = manager.get_game(game_name)
-    if player is None or game is None:
-        return
+        game_name = GameName(game_name_raw)
+        player = Player(player_raw)
+        game = manager.get_game(game_name)
+        if game is None or player not in game.players:
+            return
 
-    nickname = data["name"]
-    if utils.nickname.is_valid(nickname):
-        nickname = utils.nickname.clean(nickname)
-        game.players.add_nickname(player, nickname)
-    else:
-        nickname = game.players.request_nickname(player)
-    emit(
-        "new-name",
-        NewNameNotification(player=player, pseudo=nickname),
-        room=game_name,
-        broadcast=True,
-        json=True,
-    )
+        raw_name = data.get("name")
+        if utils.nickname.is_valid(raw_name):
+            nickname = utils.nickname.clean(raw_name)
+            game.players.add_nickname(player, nickname)
+        else:
+            nickname = game.players.request_nickname(player)
 
+        emit(
+            "new-name",
+            NewNameNotification(player=player, pseudo=nickname),
+            to=game_name,
+        )
 
-@socketio.on("request-game-change")
-def change_game(data: PartialGameParams) -> None:
-    game_name = session["game"]
-    player = session.get("player")
-    if player is None:
-        return
+    def handle_game_change(data: Any) -> None:
+        if not isinstance(data, dict):
+            return
+        game_name_raw = session.get("game")
+        player_raw = session.get("player")
+        if not isinstance(game_name_raw, str) or not isinstance(player_raw, str):
+            return
 
-    params = merge_params(data)
-    print(*[f"{k}={v}" for k, v in params.items()], sep=", ")
-    new_game_name, game = manager.create_game(
-        dataset_name=params["map"],
-        level=params["difficulty"],
-        is_public=params["public"],
-        precision_mode=params["precision_mode"],
-        wait_duration=params["wait_time"],
-    )
-    url = url_for("serve_game", name=new_game_name)
-    print(url)
-    print(manager.get_status())
+        params = parse_game_params(data, defaults=settings.game)
+        try:
+            new_game_name, _new_game = manager.create_game_from_params(params)
+        except KeyError:
+            logger.warning("Player %s requested unknown map %r", player_raw, params.dataset_name)
+            return
 
-    emit(
-        "game-change",
-        GameChangeNotification(
-            name=new_game_name, url=url, map_name=params["map"], player=player
-        ),
-        room=game_name,
-        broadcast=True,
-        json=True,
-    )
+        url = url_for("main.serve_game", name=new_game_name)
+        logger.info("Player %s changed game to %s (%s)", player_raw, new_game_name, url)
+        emit(
+            "game-change",
+            GameChangeNotification(
+                name=new_game_name,
+                url=url,
+                map_name=params.dataset_name,
+                player=player_raw,
+            ),
+            to=game_name_raw,
+        )
+
+    socketio.on_event("chat:send", handle_chat_message)
+    socketio.on_event("name-change", handle_name_change)
+    socketio.on_event("request-game-change", handle_game_change)

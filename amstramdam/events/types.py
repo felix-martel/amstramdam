@@ -1,6 +1,8 @@
-from typing import TypedDict, Optional
+from __future__ import annotations
 
-from amstramdam.game.types import Leaderboard, PlayerFinalResult, GameFinalResults
+from typing import TypedDict
+
+from amstramdam.game.types import GameFinalResults, Leaderboard, PlayerFinalResult
 
 
 class ChatMessage(TypedDict):
@@ -38,25 +40,20 @@ class GameEndNotification(TypedDict):
     payload: GameEndPayload
 
 
-class Guess(TypedDict):
-    lon: float
-    lat: float
-
-
 class PlayerLeftNotification(TypedDict):
     player: str
 
 
 class NewPlayerNotification(TypedDict):
     player: str
-    pseudo: Optional[str]
+    pseudo: str | None
     score: PlayerFinalResult
 
 
 class InitNotification(TypedDict):
     player: str
     launched: bool
-    pseudo: Optional[str]
+    pseudo: str | None
     game: str
     current: int
     runs: int
@@ -68,14 +65,3 @@ class InitNotification(TypedDict):
 
 class RedirectNotification(TypedDict):
     url: str
-
-
-class PartialGameParams(TypedDict, total=False):
-    map: str
-    duration: int
-    zoom: bool
-    runs: int
-    wait_time: int
-    difficulty: int
-    public: bool
-    precision_mode: bool
