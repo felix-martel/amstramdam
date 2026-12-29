@@ -13,3 +13,5 @@ extra/
 data/cities/not_ready_yet/
 node_modules/
 amstramdam/static/dist/
+.amp/portals/*
+.amp/in/

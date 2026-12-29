@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+run_step() {
+  local label="$1"
+  shift
+  local start_ts
+  start_ts="$(date +%s)"
+  echo "[setup] $label..."
+  "$@"
+  local elapsed=$(( $(date +%s) - start_ts ))
+  echo "[setup] $label done (${elapsed}s)"
+}
+
+ensure_uv() {
+  if command -v uv >/dev/null 2>&1; then
+    return
+  fi
+  curl -fsSL --compressed https://astral.sh/uv/install.sh | sh
+  export PATH="$HOME/.local/bin:$PATH"
+}
+
+sync_node() {
+  local lock_hash stamp_file
+  lock_hash="$(sha256sum package-lock.json | awk '{print $1}')"
+  stamp_file="node_modules/.package-lock.sha256"
+  if [[ -d node_modules && -f "$stamp_file" && "$(cat "$stamp_file")" == "$lock_hash" ]]; then
+    echo "[setup] node_modules already matches package-lock.json, skipping npm ci"
+    return
+  fi
+  npm ci --no-audit --no-fund
+  printf '%s\n' "$lock_hash" > "$stamp_file"
+}
+
+build_frontend() {
+  local manifest="amstramdam/static/dist/.vite/manifest.json"
+  if [[ -f "$manifest" ]]; then
+    local newer
+    newer="$(find front vite.config.ts tsconfig.json package-lock.json -newer "$manifest" -print -quit 2>/dev/null || true)"
+    if [[ -z "$newer" ]]; then
+      echo "[setup] frontend dist is up to date, skipping vite build"
+      return
+    fi
+  fi
+  npm run build
+}
+
+run_step "Ensure uv" ensure_uv
+run_step "Sync Python dependencies" uv sync --frozen
+run_step "Sync Node dependencies" sync_node
+run_step "Build frontend assets" build_frontend
