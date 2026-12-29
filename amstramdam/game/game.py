@@ -71,7 +71,7 @@ class Game:
         self._settings = game_settings or GameSettings()
 
         self.dist_param: float = max(game_map.distance, 1.0)
-        self.small_scale: bool = game_map.char_dist < 15.0
+        self.small_scale: bool = self.dist_param < 15.0
         self.tiles: str = game_map.tiles
         self.players: PlayerList = (
             players if players is not None else PlayerList(game_name=self.metadata.name)
