@@ -24,6 +24,6 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    include: ["front/__tests__/**/*.test.ts"],
+    include: ["front/__tests__/**/*.test.ts", "server/__tests__/**/*.test.ts"],
   },
 });

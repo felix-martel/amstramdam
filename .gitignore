@@ -12,6 +12,9 @@ img.jpg
 extra/
 data/cities/not_ready_yet/
 node_modules/
+dist/
+public/datasets/
+.alchemy/
 amstramdam/static/dist/
 .amp/portals/*
 .amp/in/
