@@ -7,6 +7,7 @@ from flask import Flask
 from flask_socketio import SocketIO
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from amstramdam.assets import configure_assets
 from amstramdam.datasets.catalog import DatasetCatalog
 from amstramdam.events import register_events
 from amstramdam.events.scheduler import GameScheduler
@@ -63,6 +64,7 @@ def create_app(
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)  # type: ignore[method-assign]
 
     configure_security(app, cfg)
+    configure_assets(app, cfg)
 
     dataset_catalog = catalog or DatasetCatalog(
         datasets_path=cfg.datasets_path,

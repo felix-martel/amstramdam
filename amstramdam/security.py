@@ -21,20 +21,16 @@ def build_csp_header(nonce: str, vite_dev_origin: str = "") -> str:
     script_src = [
         "'self'",
         f"'nonce-{nonce}'",
-        "https://kit.fontawesome.com",
-        "https://ka-f.fontawesome.com",
     ]
     style_src = [
         "'self'",
         "'unsafe-inline'",
         "https://fonts.googleapis.com",
-        "https://ka-f.fontawesome.com",
     ]
     font_src = [
         "'self'",
         "data:",
         "https://fonts.gstatic.com",
-        "https://ka-f.fontawesome.com",
     ]
     img_src = [
         "'self'",
@@ -48,7 +44,6 @@ def build_csp_header(nonce: str, vite_dev_origin: str = "") -> str:
         "'self'",
         "ws:",
         "wss:",
-        "https://ka-f.fontawesome.com",
     ]
 
     if vite_dev_origin:

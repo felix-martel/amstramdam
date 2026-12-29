@@ -169,7 +169,7 @@ h1.blue, h2.blue, h3.blue, h4.blue, h5.blue, h6.blue {
 }
 
 #player-name[contenteditable="true"]::after {
-  font-family: "Font Awesome 5 Free";
+  font-family: "Font Awesome 6 Free";
   font-weight: 900;
   color: lightgray;
   content: "\f304"; /**/

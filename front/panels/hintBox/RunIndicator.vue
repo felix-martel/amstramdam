@@ -1,31 +1,27 @@
 <template>
-<span class="run-info" :class="{'light': light}">
-        <span id="run-current">{{ currentRun }}</span>
-      /
-      <span id="run-total">{{ totalRuns }}</span>
-    </span>
+  <span class="run-info" :class="{ light }">
+    <span id="run-current">{{ store.game.currentRun }}</span>
+    /
+    <span id="run-total">{{ store.game.nRuns }}</span>
+  </span>
 </template>
-<script>
-import {mapState} from "vuex";
-export default {
-  name: 'runIndicator',
-  props: {
-    light: {
-      type: Boolean,
-      default: true,
-    }
-  },
-  computed: {
-    ...mapState({
-      currentRun: state => state.game.currentRun,
-      totalRuns: state => state.game.nRuns,
-    })
-  },
-};
 
+<script setup lang="ts">
+import { useGameStore } from "../../stores/game";
+
+withDefaults(
+  defineProps<{
+    light?: boolean;
+  }>(),
+  {
+    light: true,
+  },
+);
+
+const store = useGameStore();
 </script>
-<style scoped>
 
+<style scoped>
 .run-info {
   margin-right: 10px;
 }
@@ -34,5 +30,4 @@ export default {
   font-size: 0.9em;
   color: gray;
 }
-
 </style>
