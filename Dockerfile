@@ -18,7 +18,8 @@ RUN uv sync --frozen --no-dev --no-install-project
 FROM python:3.12-slim-bookworm AS runtime
 WORKDIR /app
 
-RUN groupadd --system app && useradd --system --gid app --home-dir /app app
+RUN groupadd --system app && useradd --system --gid app --home-dir /app app \
+    && install -d -o app -g app /app/storage
 
 ARG APP_VERSION=dev
 ARG APP_COMMIT_SHA=""
