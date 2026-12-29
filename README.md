@@ -3,18 +3,16 @@
 <a href="https://github.com/felix-martel/amstramdam/actions"><img src="https://img.shields.io/github/actions/workflow/status/felix-martel/amstramdam/ci.yml"></a>
 <a href="https://github.com/felix-martel/amstramdam/releases"><img src="https://img.shields.io/github/v/release/felix-martel/amstramdam"></a>
 <a href="https://github.com/felix-martel/amstramdam/commits/master"><img src="https://img.shields.io/github/last-commit/felix-martel/amstramdam"></a>
-<a href="https://github.com/psf/black"><img alt="Code style: black" src="https://img.shields.io/badge/code%20style-black-000000.svg"></a>
 
 *Le jeu original est accessible ici : [jeux-geographiques.com](https://www.jeux-geographiques.com/)*
 
-Le but est de localiser des villes de France et du monde le plus précisément et le plus rapidement possible, 
-sur le modèle de Jeux Géographiques. Hébergé par Heroku à l'adresse [amstramdam.com](https://www.amstramdam.com). 
+Le but est de localiser des villes de France et du monde le plus précisément et le plus rapidement possible, sur le modèle de Jeux Géographiques.
 
-Fonctionne avec `Python 3.11`, `Flask` et `SocketIO`. Le serveur est géré par `eventlet` 
-et les fonds de carte proviennent de 
-[Stamen](http://maps.stamen.com/#toner/12/37.7706/-122.3782)+[OpenStreetMap](http://openstreetmap.org/). 
+## Architecture
 
-
+- **Backend** : Python 3.12+, Flask 3, Flask-SocketIO (`gevent-websocket` + Gunicorn), Pydantic Settings, gestion de dépendances via `uv`.
+- **Frontend** : Vue 3.5 (`<script setup lang="ts">`), Pinia, TypeScript, Vite, Leaflet, FontAwesome bundlé localement.
+- **Déploiement** : Image Docker multi-étapes exposant le port `8000` (configurable via `PORT`) et un healthcheck sur `/health`.
 
 ## Source des données
 
@@ -32,28 +30,65 @@ am·stram·dam agrège des données provenant des sources suivantes :
 
 [👉 Signaler un oubli](https://github.com/felix-martel/amstramdam/issues/new/choose)
 
+## Développement local
 
-## Installation & développement
+Prérequis : `uv` (Python 3.12+) et Node.js 20+.
 
-Installation:
-```
-pip install -r requirements.txt
-npm install
-```
-
-Création d'un certificat SSL auto-signé pour développer localement en HTTPS (nécessite OpenSSL) : 
-```
-mkdir extra
-openssl req -x509 -newkey rsa:4096 -keyout extra/certif.key -out extra/certif.crt -days 365 -nodes
+```bash
+uv sync
+npm ci
+npm run build
 ```
 
-Lancement du serveur 
-```
-python server.py [--debug] [--threading]
-```
-Le flag `--debug` lance le serveur Flask de débug, avec auto-reload et débugger. Sinon, `eventlet` est utilisé.
+Lancer le serveur en mode développement :
 
-Lancement du front:
-```shell
-npm run watch
+```bash
+uv run python server.py --debug
 ```
+
+Pour activer le rechargement à chaud (HMR) du front-end avec Vite :
+
+```bash
+# Terminal 1
+npm run dev
+
+# Terminal 2
+VITE_DEV_SERVER_URL=http://localhost:5173 uv run python server.py --debug
+```
+
+## Vérifications et tests
+
+```bash
+# Backend
+uv run ruff check amstramdam server.py tests
+uv run ruff format --check amstramdam server.py tests
+uv run mypy amstramdam
+uv run pytest
+
+# Frontend
+npm run typecheck
+npm run lint
+npm run test
+npm run build
+```
+
+## Docker
+
+```bash
+docker build -t amstramdam .
+docker run --rm -p 8000:8000 -e SECRET_KEY="$(openssl rand -hex 32)" amstramdam
+```
+
+Variables d'environnement principales :
+
+| Variable | Défaut | Description |
+| :- | :- | :- |
+| `PORT` | `8000` | Port HTTP d'écoute |
+| `SECRET_KEY` | aléatoire | Clé de signature des sessions Flask (à définir en production) |
+| `FORCE_HTTPS` | `0` | Active la redirection HTTPS, `Secure` sur les cookies et HSTS |
+| `TRUST_PROXY` | `1` | Active `ProxyFix` derrière un reverse proxy |
+| `ALLOWED_ORIGINS` | vide (same-origin) | Liste d'origines CORS Socket.IO séparées par des virgules |
+| `IS_STAGING` | `0` | Affiche le badge `beta` sur le titre |
+| `APP_VERSION` | `dev` | Version affichée en pied de page |
+| `APP_COMMIT_SHA` | vide | SHA court ajouté à la version affichée |
+| `EDITOR_ACCESS_KEY` / `EDITOR_COMMIT_KEY` | vide | Clés d'accès pour `/editor` et `/commit/<dataset>` |
