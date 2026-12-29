@@ -1,181 +1,307 @@
-import L from "leaflet";
+import type * as GeoJSON from "geojson";
+import maplibregl, { type GeoJSONSource, type LngLat, type MapOptions } from "maplibre-gl";
 import { onBeforeUnmount } from "vue";
 import { COLORS } from "../common/constants";
-import { CREDITS, defaultBounds, getIcon, type IconOptions, LAYERS } from "../common/map";
+import {
+  buildMonolithTopoStyle,
+  createMarkerElement,
+  CREDITS,
+  defaultBounds,
+  type IconOptions,
+  OVERLAY_SOURCE_ID,
+  toLngLatBounds,
+} from "../common/map";
 import type { Coordinates } from "../types/game";
 
 export interface MapInitOptions {
   allowZoom?: boolean;
-  bounds?: L.LatLngBoundsExpression;
+  /** Bounding box in backend [[lat1, lon1], [lat2, lon2]] format. */
+  bounds?: [[number, number], [number, number]];
   credits?: string;
-  maxZoom?: number | ((canvas: L.Map) => number);
-  tiles?: string;
-  extraCanvasParams?: L.MapOptions;
-  extraTileParams?: L.TileLayerOptions;
+  maxZoom?: number | ((map: maplibregl.Map) => number);
+  showLabels?: boolean;
+  extraCanvasParams?: Partial<MapOptions>;
   borders?: GeoJSON.Feature | GeoJSON.FeatureCollection | null;
 }
 
 export interface MapViewState {
-  center: L.LatLng;
+  center: LngLat;
   zoom: number;
   maxZoom: number;
   zoomAllowed: boolean;
 }
 
-export function useMap() {
-  let canvas: L.Map | undefined;
-  let baseTileLayer: L.TileLayer | undefined;
-  let borderLayers: L.Layer[] = [];
-  const activeTimers = new Set<number>();
+export interface MarkerCreationOptions extends IconOptions {
+  draggable?: boolean;
+  zIndex?: number;
+}
 
-  function initialize(target: string | HTMLElement, options: MapInitOptions = {}): L.Map {
+export function useMap() {
+  let map: maplibregl.Map | undefined;
+  let zoomEnabled = true;
+  let pendingOverlay: GeoJSON.FeatureCollection | null = null;
+  const managedMarkers = new Set<maplibregl.Marker>();
+  const activeTimers = new Set<number>();
+  const activeFrames = new Set<number>();
+
+  function flushOverlay(): void {
+    if (!map || !pendingOverlay) return;
+    const source = map.getSource(OVERLAY_SOURCE_ID) as GeoJSONSource | undefined;
+    if (source) {
+      source.setData(pendingOverlay);
+      pendingOverlay = null;
+    }
+  }
+
+  function initialize(target: string | HTMLElement, options: MapInitOptions = {}): maplibregl.Map {
     const {
       allowZoom = true,
       bounds = defaultBounds,
       credits = CREDITS,
       maxZoom = 18,
-      tiles = LAYERS.satellite,
+      showLabels = false,
       extraCanvasParams = {},
-      extraTileParams = {},
       borders = null,
     } = options;
 
-    canvas = L.map(target, {
-      scrollWheelZoom: allowZoom,
+    zoomEnabled = allowZoom;
+
+    map = new maplibregl.Map({
+      container: target,
+      style: buildMonolithTopoStyle({ showLabels, borders }),
+      bounds: toLngLatBounds(bounds),
+      fitBoundsOptions: { padding: 12 },
+      scrollZoom: allowZoom,
       doubleClickZoom: allowZoom,
-      zoomControl: false,
-      boxZoom: false,
-      bounceAtZoomLimits: false,
+      dragRotate: false,
+      touchPitch: false,
+      pitchWithRotate: false,
+      attributionControl: false,
       ...extraCanvasParams,
     });
-    canvas.fitBounds(bounds);
+
+    if (credits) {
+      map.addControl(
+        new maplibregl.AttributionControl({
+          compact: false,
+          customAttribution: credits,
+        }),
+        "bottom-right",
+      );
+    }
 
     if (typeof maxZoom === "number") {
-      canvas.setMaxZoom(maxZoom);
+      map.setMaxZoom(maxZoom);
     } else if (typeof maxZoom === "function") {
-      canvas.setMaxZoom(maxZoom(canvas));
+      map.setMaxZoom(maxZoom(map));
     }
 
-    baseTileLayer = L.tileLayer(tiles, {
-      attribution: credits,
-      ...extraTileParams,
-    });
-    baseTileLayer.addTo(canvas);
+    map.on("load", flushOverlay);
+    map.on("styledata", flushOverlay);
 
-    if (borders) {
-      const geojsonData: GeoJSON.GeoJsonObject =
-        borders.type === "FeatureCollection"
-          ? borders
-          : { type: "FeatureCollection", features: [borders] };
-      const layerGroup = L.geoJSON(geojsonData, {
-        interactive: false,
-        style: { color: "white", weight: 3, fillColor: "transparent" },
-      }).addTo(canvas);
-      borderLayers = layerGroup.getLayers();
-    }
-
-    return canvas;
+    return map;
   }
 
-  function getCanvas(): L.Map | undefined {
-    return canvas;
+  function getCanvas(): maplibregl.Map | undefined {
+    return map;
   }
 
   function createMarker(
     coords: Coordinates,
     label: string,
     color: string = COLORS.BASE,
-    options?: IconOptions,
-  ): L.Marker {
-    return L.marker([coords.lat, coords.lon], {
-      icon: getIcon(color, label, options),
-    });
+    options: MarkerCreationOptions = {},
+  ): maplibregl.Marker {
+    const { draggable = false, zIndex, ...iconOptions } = options;
+    const element = createMarkerElement(color, label, iconOptions);
+    if (typeof zIndex === "number") {
+      element.style.zIndex = String(zIndex);
+    }
+    const marker = new maplibregl.Marker({
+      element,
+      anchor: "center",
+      draggable,
+    }).setLngLat([coords.lon, coords.lat]);
+    return marker;
   }
 
-  function animateCircle(circle: L.Circle, radiusKm: number, timestepMs = 5): Promise<L.Circle> {
+  function addMarker(marker: maplibregl.Marker): maplibregl.Marker {
+    if (map) {
+      marker.addTo(map);
+      managedMarkers.add(marker);
+    }
+    return marker;
+  }
+
+  function removeMarker(marker: maplibregl.Marker): void {
+    marker.remove();
+    managedMarkers.delete(marker);
+  }
+
+  function clearMarkers(): void {
+    for (const marker of managedMarkers) {
+      marker.remove();
+    }
+    managedMarkers.clear();
+  }
+
+  function setOverlayFeatures(features: GeoJSON.Feature[]): void {
+    const fc: GeoJSON.FeatureCollection = { type: "FeatureCollection", features };
+    if (!map) {
+      pendingOverlay = fc;
+      return;
+    }
+    const source = map.getSource(OVERLAY_SOURCE_ID) as GeoJSONSource | undefined;
+    if (source) {
+      source.setData(fc);
+      pendingOverlay = null;
+    } else {
+      pendingOverlay = fc;
+    }
+  }
+
+  function clearOverlay(): void {
+    setOverlayFeatures([]);
+  }
+
+  function cancelAnimations(): void {
+    for (const frameId of activeFrames) {
+      window.cancelAnimationFrame(frameId);
+    }
+    activeFrames.clear();
+  }
+
+  function animateRadius(
+    radiusKm: number,
+    onFrame: (currentKm: number) => void,
+    durationMs = 240,
+  ): Promise<void> {
+    if (radiusKm <= 0.01) {
+      onFrame(radiusKm);
+      return Promise.resolve();
+    }
     return new Promise((resolve) => {
-      const finalRadius = radiusKm * 1000;
-      const step = Math.max(finalRadius / timestepMs, 1);
-      const id = window.setInterval(() => {
-        const current = circle.getRadius();
-        if (current < finalRadius) {
-          circle.setRadius(Math.min(current + step, finalRadius));
+      const start = performance.now();
+      const step = (now: number): void => {
+        const progress = Math.min(1, (now - start) / durationMs);
+        // Ease-out cubic for snappy, readable expansion
+        const eased = 1 - (1 - progress) ** 3;
+        onFrame(Math.max(0.01, radiusKm * eased));
+        if (progress < 1) {
+          const nextId = window.requestAnimationFrame((t) => {
+            activeFrames.delete(nextId);
+            step(t);
+          });
+          activeFrames.add(nextId);
         } else {
-          window.clearInterval(id);
-          activeTimers.delete(id);
-          resolve(circle);
+          resolve();
         }
-      }, timestepMs);
-      activeTimers.add(id);
+      };
+      const firstId = window.requestAnimationFrame((t) => {
+        activeFrames.delete(firstId);
+        step(t);
+      });
+      activeFrames.add(firstId);
     });
   }
 
   function disableZoom(): void {
-    canvas?.scrollWheelZoom.disable();
-    canvas?.doubleClickZoom.disable();
+    zoomEnabled = false;
+    map?.scrollZoom.disable();
+    map?.doubleClickZoom.disable();
+    map?.touchZoomRotate.disable();
   }
 
   function enableZoom(): void {
-    canvas?.scrollWheelZoom.enable();
-    canvas?.doubleClickZoom.enable();
+    zoomEnabled = true;
+    map?.scrollZoom.enable();
+    map?.doubleClickZoom.enable();
+    map?.touchZoomRotate.enable();
+    map?.touchZoomRotate.disableRotation();
   }
 
   function getMapState(): MapViewState | undefined {
-    if (!canvas) return undefined;
+    if (!map) return undefined;
     return {
-      center: canvas.getCenter(),
-      zoom: canvas.getZoom(),
-      maxZoom: canvas.getMaxZoom(),
-      zoomAllowed: canvas.scrollWheelZoom.enabled(),
+      center: map.getCenter(),
+      zoom: map.getZoom(),
+      maxZoom: map.getMaxZoom(),
+      zoomAllowed: zoomEnabled,
     };
   }
 
   function setMapState(state: MapViewState, durationSec?: number): void {
-    if (!canvas) return;
+    if (!map) return;
     if (typeof durationSec === "undefined") {
-      canvas.setView(state.center, state.zoom);
-      if (state.maxZoom) canvas.setMaxZoom(state.maxZoom);
+      map.jumpTo({ center: state.center, zoom: state.zoom });
+      if (state.maxZoom) map.setMaxZoom(state.maxZoom);
       if (state.zoomAllowed) enableZoom();
     } else {
-      canvas.flyTo(state.center, state.zoom, { duration: durationSec });
+      map.flyTo({
+        center: state.center,
+        zoom: state.zoom,
+        duration: Math.round(durationSec * 1000),
+      });
       const id = window.setTimeout(() => {
         activeTimers.delete(id);
-        if (!canvas) return;
-        if (state.maxZoom) canvas.setMaxZoom(state.maxZoom);
+        if (!map) return;
+        if (state.maxZoom) map.setMaxZoom(state.maxZoom);
         if (state.zoomAllowed) enableZoom();
       }, durationSec * 1000);
       activeTimers.add(id);
     }
   }
 
-  function removeAllLayers(): void {
-    if (!canvas) return;
-    canvas.eachLayer((layer) => {
-      if (layer === baseTileLayer) return;
-      if (borderLayers.includes(layer)) return;
-      canvas?.removeLayer(layer);
+  function fitCoordinates(
+    points: Coordinates[],
+    options: { padding?: number; durationMs?: number; maxZoom?: number } = {},
+  ): void {
+    if (!map || points.length === 0) return;
+    const { padding = 60, durationMs = 500, maxZoom } = options;
+    const bounds = new maplibregl.LngLatBounds();
+    for (const pt of points) {
+      bounds.extend([pt.lon, pt.lat]);
+    }
+    map.fitBounds(bounds, {
+      padding,
+      duration: durationMs,
+      ...(typeof maxZoom === "number" ? { maxZoom } : {}),
     });
   }
 
+  function removeAllLayers(): void {
+    cancelAnimations();
+    clearMarkers();
+    clearOverlay();
+  }
+
   onBeforeUnmount(() => {
+    cancelAnimations();
     for (const id of activeTimers) {
-      window.clearInterval(id);
       window.clearTimeout(id);
     }
     activeTimers.clear();
-    canvas?.remove();
-    canvas = undefined;
+    clearMarkers();
+    map?.remove();
+    map = undefined;
   });
 
   return {
     initialize,
     getCanvas,
     createMarker,
-    animateCircle,
+    addMarker,
+    removeMarker,
+    clearMarkers,
+    setOverlayFeatures,
+    clearOverlay,
+    animateRadius,
+    cancelAnimations,
     disableZoom,
     enableZoom,
     getMapState,
     setMapState,
+    fitCoordinates,
     removeAllLayers,
   };
 }

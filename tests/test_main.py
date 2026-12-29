@@ -45,6 +45,8 @@ def test_homepage_and_security_headers(client) -> None:
     assert r1.headers["X-Content-Type-Options"] == "nosniff"
     assert r1.headers["X-Frame-Options"] == "DENY"
     assert "default-src 'self'" in r1.headers["Content-Security-Policy"]
+    assert "worker-src 'self' blob:" in r1.headers["Content-Security-Policy"]
+    assert "https://tiles.openfreemap.org" in r1.headers["Content-Security-Policy"]
     # Per-request CSP nonce must rotate.
     assert r1.headers["Content-Security-Policy"] != r2.headers["Content-Security-Policy"]
 

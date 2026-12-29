@@ -35,15 +35,20 @@ def build_csp_header(nonce: str, vite_dev_origin: str = "") -> str:
     img_src = [
         "'self'",
         "data:",
-        "https://server.arcgisonline.com",
-        "https://tiles.stadiamaps.com",
-        "https://stamen-tiles.a.ssl.fastly.net",
-        "https://tile.stamen.com",
+        "blob:",
+        "https://tiles.openfreemap.org",
+        "https://s3.amazonaws.com",
     ]
     connect_src = [
         "'self'",
         "ws:",
         "wss:",
+        "https://tiles.openfreemap.org",
+        "https://s3.amazonaws.com",
+    ]
+    worker_src = [
+        "'self'",
+        "blob:",
     ]
 
     if vite_dev_origin:
@@ -58,6 +63,8 @@ def build_csp_header(nonce: str, vite_dev_origin: str = "") -> str:
         "font-src": font_src,
         "img-src": img_src,
         "connect-src": connect_src,
+        "worker-src": worker_src,
+        "child-src": worker_src,
         "object-src": ["'none'"],
         "base-uri": ["'self'"],
         "frame-ancestors": ["'none'"],

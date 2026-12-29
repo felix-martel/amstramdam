@@ -67,7 +67,7 @@
 
 
 
-  .leaflet-control-attribution {
+  .maplibregl-ctrl-attrib {
       display: none;
   }
 

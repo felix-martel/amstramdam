@@ -1,3 +1,5 @@
+import type * as GeoJSON from "geojson";
+
 export type GameStatus =
   | "not-launched"
   | "before-start"

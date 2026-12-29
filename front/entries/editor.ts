@@ -1,5 +1,5 @@
 import "@fortawesome/fontawesome-free/css/all.min.css";
-import "leaflet/dist/leaflet.css";
+import "maplibre-gl/dist/maplibre-gl.css";
 import { createApp } from "vue";
 import { readPageData } from "../common/api";
 import DatasetEditor from "../datasetBuilder/DatasetEditor.vue";

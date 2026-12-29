@@ -45,29 +45,25 @@
     </div>
 
     <div id="map" :data-group="selectedGroups">
-      <div id="map-element" ref="mapElementRef"></div>
+      <div id="map-element" ref="mapElementRef" tabindex="0"></div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import L from "leaflet";
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import type { Marker } from "maplibre-gl";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { fetchJson } from "../common/api";
-import { getIcon, LAYERS } from "../common/map";
+import { toLngLatBounds } from "../common/map";
 import { useMap } from "../composables/useMap";
 import MapSelector from "../lobby/MapSelector.vue";
 import type { DatasetGroup, DatasetInfo, EditableDatasetResponse } from "../types/game";
-
-interface EditableMarker extends L.Marker {
-  pid?: number;
-}
 
 defineProps<{
   datasets: DatasetGroup[];
 }>();
 
-const { initialize, getCanvas, removeAllLayers } = useMap();
+const { initialize, getCanvas, createMarker, addMarker, removeMarker, removeAllLayers } = useMap();
 
 const levels = ref<boolean[]>([true, false, false, false, false, false]);
 const columns = ref<string[]>([]);
@@ -87,7 +83,7 @@ const changes = reactive<{
 const mapElementRef = ref<HTMLElement | null>(null);
 const datarowRef = ref<HTMLTableRowElement | null>(null);
 
-let markers: Record<number, EditableMarker> = {};
+let markers: Record<number, Marker> = {};
 let dragging = false;
 
 const selectedGroupsArray = computed(() =>
@@ -110,7 +106,7 @@ const currentData = computed<Record<string, unknown>>(() => {
   return dataframe[currentPid.value];
 });
 
-function renderPoint(pid: number): EditableMarker | undefined {
+function renderPoint(pid: number): Marker | undefined {
   const canvas = getCanvas();
   if (!canvas || !(pid in dataframe)) return undefined;
   const row = dataframe[pid];
@@ -119,14 +115,11 @@ function renderPoint(pid: number): EditableMarker | undefined {
   const group = Number(row[groupCol.value] ?? 0);
   const name = String(row[labelCol.value] ?? "");
 
-  const marker: EditableMarker = L.marker([lat, lon], {
-    draggable: true,
-    icon: getIcon(`g${group}`, name),
-  });
-  marker.pid = pid;
+  const marker = createMarker({ lat, lon }, name, `g${group}`, { draggable: true });
   markers[pid] = marker;
 
-  marker.on("click", () => {
+  marker.getElement().addEventListener("click", (ev) => {
+    ev.stopPropagation();
     currentPid.value = pid;
   });
   marker.on("dragstart", () => {
@@ -134,20 +127,19 @@ function renderPoint(pid: number): EditableMarker | undefined {
     dragging = true;
   });
   marker.on("dragend", () => {
-    const pos = marker.getLatLng();
+    const pos = marker.getLngLat();
     dragging = false;
     setValue(pos.lat, pid, latCol.value);
     setValue(pos.lng, pid, lonCol.value);
   });
 
-  marker.addTo(canvas);
+  addMarker(marker);
   return marker;
 }
 
 function updateMarker(pid: number): void {
-  const canvas = getCanvas();
-  if (canvas && markers[pid]) {
-    canvas.removeLayer(markers[pid]);
+  if (markers[pid]) {
+    removeMarker(markers[pid]);
     delete markers[pid];
     renderPoint(pid);
   }
@@ -195,7 +187,7 @@ async function loadPoints(map: DatasetInfo | null): Promise<void> {
     columns.value = data.columns;
     converter.value = data.converter;
     if (data.bbox) {
-      canvas.fitBounds(data.bbox);
+      canvas.fitBounds(toLngLatBounds(data.bbox), { padding: 24, duration: 0 });
     }
     for (const key of Object.keys(dataframe)) {
       renderPoint(Number(key));
@@ -260,39 +252,47 @@ async function downloadChanges(): Promise<void> {
   window.URL.revokeObjectURL(url);
 }
 
+function handleKeyDown(event: KeyboardEvent): void {
+  if (event.key === "Escape" && dragging && typeof currentPid.value === "number") {
+    const marker = markers[currentPid.value];
+    const row = dataframe[currentPid.value];
+    if (marker && row) {
+      marker.setDraggable(false);
+      marker.setLngLat([Number(row[lonCol.value]), Number(row[latCol.value])]);
+      marker.setDraggable(true);
+      dragging = false;
+    }
+  }
+}
+
+function handleKeyUp(event: KeyboardEvent): void {
+  if (event.key === "n") {
+    createPoint();
+  }
+}
+
 watch(baseMap, (nextMap) => {
   void loadPoints(nextMap);
 });
 
 onMounted(() => {
-  const canvas = initialize("map-element", {
+  initialize("map-element", {
     allowZoom: true,
     maxZoom: 18,
-    extraCanvasParams: { zoomSnap: 0.1 },
-    tiles: LAYERS.labelled,
+    showLabels: true,
   });
 
-  canvas.on("keydown", (event: L.LeafletKeyboardEvent) => {
-    if (event.originalEvent.key === "Escape" && dragging && typeof currentPid.value === "number") {
-      const marker = markers[currentPid.value];
-      const row = dataframe[currentPid.value];
-      if (marker && row) {
-        marker.dragging?.disable();
-        marker.setLatLng([Number(row[latCol.value]), Number(row[lonCol.value])]);
-        marker.dragging?.enable();
-      }
-    }
-  });
-
-  canvas.on("keyup", (event: L.LeafletKeyboardEvent) => {
-    if (event.originalEvent.key === "n") {
-      createPoint();
-    }
-  });
+  mapElementRef.value?.addEventListener("keydown", handleKeyDown);
+  mapElementRef.value?.addEventListener("keyup", handleKeyUp);
 
   if (baseMap.value) {
     void loadPoints(baseMap.value);
   }
+});
+
+onBeforeUnmount(() => {
+  mapElementRef.value?.removeEventListener("keydown", handleKeyDown);
+  mapElementRef.value?.removeEventListener("keyup", handleKeyUp);
 });
 </script>
 

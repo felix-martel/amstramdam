@@ -5,14 +5,15 @@
 </template>
 
 <script setup lang="ts">
-import L from "leaflet";
+import type * as GeoJSON from "geojson";
+import type { MapMouseEvent, Marker } from "maplibre-gl";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { COLORS, GAME_STATUS, MAP_ANIMATION } from "../common/constants";
 import {
   CREDITS,
   CREDITS_SHORT,
-  getIcon,
-  LAYERS,
+  geodesicCirclePolygon,
+  haversineKm,
   moveToSameWorld,
 } from "../common/map";
 import { useGameSocket } from "../composables/useGameSocket";
@@ -29,6 +30,25 @@ import type {
   StatusUpdateEvent,
 } from "../types/game";
 
+interface OverlayCircleEntry {
+  id: string;
+  center: Coordinates;
+  radiusKm: number;
+  color: string;
+  fillOpacity: number;
+  strokeOpacity: number;
+  strokeWidth: number;
+}
+
+interface OverlayLineEntry {
+  id: string;
+  from: Coordinates;
+  to: Coordinates;
+  color: string;
+  strokeOpacity: number;
+  strokeWidth: number;
+}
+
 const store = useGameStore();
 const socket = useGameSocket();
 const { isMobile, isNarrow } = useBreakpoints();
@@ -36,48 +56,77 @@ const {
   initialize,
   getCanvas,
   createMarker,
-  animateCircle,
+  addMarker,
+  removeMarker,
+  clearMarkers,
+  setOverlayFeatures,
+  clearOverlay,
+  animateRadius,
+  cancelAnimations,
   disableZoom,
   enableZoom,
   getMapState,
   setMapState,
+  fitCoordinates,
 } = useMap();
 
 const shaded = ref(false);
 const isTerrain = ref(false);
 
-let answersLayer: L.FeatureGroup | undefined;
-let summaryLayers: L.FeatureGroup[] = [];
+const circles = new Map<string, OverlayCircleEntry>();
+const lines = new Map<string, OverlayLineEntry>();
+let answerPoints: Coordinates[] = [];
+let hoveredMarkers: Marker[] = [];
 let groundTruth: Coordinates | undefined;
 let ownGuess: Coordinates | undefined;
 let precorrectionState: MapViewState | undefined;
 let maxZoom = 18;
 let autozoomTimeout: number | undefined;
+let nextOverlayId = 0;
 
 const isRunning = computed(() => store.game.status === GAME_STATUS.RUNNING);
 
-function ensureAnswersLayer(): L.FeatureGroup | undefined {
-  const canvas = getCanvas();
-  if (!canvas) return undefined;
-  if (!answersLayer) {
-    answersLayer = L.featureGroup().addTo(canvas);
+function syncOverlay(): void {
+  const features: GeoJSON.Feature[] = [];
+  for (const circle of circles.values()) {
+    features.push({
+      type: "Feature",
+      properties: {
+        kind: "circle",
+        color: circle.color,
+        fillOpacity: circle.fillOpacity,
+        strokeOpacity: circle.strokeOpacity,
+        strokeWidth: circle.strokeWidth,
+      },
+      geometry: geodesicCirclePolygon(circle.center, circle.radiusKm),
+    });
   }
-  return answersLayer;
+  for (const line of lines.values()) {
+    features.push({
+      type: "Feature",
+      properties: {
+        kind: "line",
+        color: line.color,
+        strokeOpacity: line.strokeOpacity,
+        strokeWidth: line.strokeWidth,
+      },
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [line.from.lon, line.from.lat],
+          [line.to.lon, line.to.lat],
+        ],
+      },
+    });
+  }
+  setOverlayFeatures(features);
 }
 
-function clearSummary(): void {
-  for (const group of summaryLayers) {
-    group.clearLayers();
-    group.remove();
+function clearHoverMarkers(): void {
+  for (const marker of hoveredMarkers) {
+    removeMarker(marker);
   }
-  summaryLayers = [];
-}
-
-function clearAnswers(): void {
-  if (!answersLayer) return;
-  answersLayer.clearLayers();
-  answersLayer.remove();
-  answersLayer = undefined;
+  hoveredMarkers = [];
 }
 
 function clearMap(): void {
@@ -85,18 +134,25 @@ function clearMap(): void {
     window.clearTimeout(autozoomTimeout);
     autozoomTimeout = undefined;
   }
-  clearSummary();
-  clearAnswers();
+  cancelAnimations();
+  clearHoverMarkers();
+  clearMarkers();
+  circles.clear();
+  lines.clear();
+  clearOverlay();
+  answerPoints = [];
+  shaded.value = false;
   groundTruth = undefined;
   ownGuess = undefined;
 }
 
 function addOwnMarker(coords: Coordinates): void {
   ownGuess = coords;
-  const layer = ensureAnswersLayer();
-  if (!layer) return;
-  const marker = createMarker(coords, store.getPlayerName(store.playerId), COLORS.SELF);
-  layer.addLayer(marker);
+  answerPoints.push(coords);
+  const marker = createMarker(coords, store.getPlayerName(store.playerId), COLORS.SELF, {
+    zIndex: 15,
+  });
+  addMarker(marker);
 }
 
 function addTrueMarker(answer: AnswerCoordinates): void {
@@ -105,34 +161,59 @@ function addTrueMarker(answer: AnswerCoordinates): void {
     target = moveToSameWorld(target, ownGuess);
   }
   groundTruth = target;
-  const layer = ensureAnswersLayer();
-  if (!layer) return;
-  const marker = createMarker(target, answer.name, COLORS.TRUE);
-  layer.addLayer(marker);
+  answerPoints.push(target);
+  const marker = createMarker(target, answer.name, COLORS.TRUE, { zIndex: 20 });
+  addMarker(marker);
 }
 
 function drawAnimatedCircle(
   center: Coordinates,
   radiusKm: number,
   color: string,
-): Promise<L.Circle> {
-  const layer = ensureAnswersLayer();
-  const circle = L.circle([center.lat, center.lon], {
+): Promise<void> {
+  const id = `circle-${(nextOverlayId += 1)}`;
+  const entry: OverlayCircleEntry = {
+    id,
+    center,
+    radiusKm: 0.01,
     color,
-    radius: 0.01,
+    fillOpacity: 0.14,
+    strokeOpacity: 0.9,
+    strokeWidth: 2,
+  };
+  circles.set(id, entry);
+  syncOverlay();
+
+  return animateRadius(radiusKm, (currentKm) => {
+    const active = circles.get(id);
+    if (!active) return;
+    active.radiusKm = currentKm;
+    syncOverlay();
   });
-  layer?.addLayer(circle);
-  return animateCircle(circle, radiusKm);
 }
 
 function autoZoomOnResults(results: GuessRecord[]): void {
   const canvas = getCanvas();
-  if (!canvas || !answersLayer || !store.autozoom || results.length === 0) return;
+  if (!canvas || !store.autozoom || results.length === 0 || answerPoints.length === 0) return;
+
   const refState = getMapState();
   disableZoom();
   canvas.setMaxZoom(maxZoom);
-  const bounds = answersLayer.getBounds().pad(0.5);
-  canvas.flyToBounds(bounds, { duration: MAP_ANIMATION.duration });
+
+  // Include both markers and circle extents when fitting bounds
+  const fitPoints: Coordinates[] = [...answerPoints];
+  for (const circle of circles.values()) {
+    const poly = geodesicCirclePolygon(circle.center, circle.radiusKm, 8);
+    for (const [lon, lat] of poly.coordinates[0]) {
+      fitPoints.push({ lon, lat });
+    }
+  }
+  fitCoordinates(fitPoints, {
+    padding: 80,
+    durationMs: Math.round(MAP_ANIMATION.duration * 1000),
+    maxZoom,
+  });
+
   const waitSec = store.params?.wait_time ?? 5;
   const resetDelayMs = Math.max(
     0,
@@ -159,18 +240,16 @@ function displayResults(answer: AnswerCoordinates, results: GuessRecord[]): void
     }
     const color = isSelf ? COLORS.SELF : COLORS.BASE;
     return drawAnimatedCircle(truth, rec.dist ?? 0, color).then(() => {
-      const layer = ensureAnswersLayer();
-      if (!layer) return;
-      const marker = createMarker(
-        moveToSameWorld(rec.guess, truth),
-        store.getPlayerName(rec.player),
-        color,
-      );
-      layer.addLayer(marker);
+      const guessCoords = moveToSameWorld(rec.guess, truth);
+      answerPoints.push(guessCoords);
+      const marker = createMarker(guessCoords, store.getPlayerName(rec.player), color, {
+        zIndex: isSelf ? 15 : 10,
+      });
+      addMarker(marker);
     });
   });
 
-  Promise.all(animations).then(() => {
+  void Promise.all(animations).then(() => {
     autoZoomOnResults(results);
   });
 }
@@ -178,71 +257,110 @@ function displayResults(answer: AnswerCoordinates, results: GuessRecord[]): void
 function displayRunSummary(
   records: Array<{ guess: Coordinates; player: string }>,
   place: PlaceSummary,
+  runIndex: number,
 ): void {
-  const canvas = getCanvas();
-  if (!canvas) return;
-  const trueCoords = L.latLng(place.lat, place.lon);
-  const truth = L.marker([place.lat, place.lon], {
-    zIndexOffset: 20,
-    icon: getIcon(COLORS.TRUE, place.location, {
-      extraClasses: ["summary-icon", "truth-icon"],
-    }),
+  const trueCoords: Coordinates = { lat: place.lat, lon: place.lon };
+  const truthMarker = createMarker(trueCoords, place.location, COLORS.TRUE, {
+    extraClasses: ["summary-icon", "truth-icon"],
+    zIndex: 20,
   });
+  addMarker(truthMarker);
 
-  const runCircles = L.featureGroup().addTo(canvas);
-  const runIcons = L.featureGroup();
-  const runLines = L.featureGroup().addTo(canvas);
-  const runLightIcons = L.featureGroup().addTo(canvas);
-  const run = L.featureGroup([truth]).addTo(canvas);
+  const runCircleIds: string[] = [];
+  const runLineEntries: OverlayLineEntry[] = [];
+  const runGuessMarkers: Array<{ coords: Coordinates; label: string; color: string }> = [];
 
-  const circleOn: L.PathOptions = { fillOpacity: 0.2, stroke: true, weight: 2, opacity: 1 };
-  const circleOff: L.PathOptions = { fillOpacity: 0, opacity: 0.5, weight: 1 };
-  const lineOn: L.PathOptions = { opacity: 1, color: "purple" };
-  const lineOff: L.PathOptions = { opacity: 0.2, color: "black" };
-
-  for (const record of records) {
+  for (let idx = 0; idx < records.length; idx += 1) {
+    const record = records[idx];
     const isSelf = record.player === store.playerId;
     const color = isSelf ? COLORS.SELF : COLORS.BASE;
-    const marker = createMarker(record.guess, isSelf ? "Vous" : "", color);
-    const lightMarker = createMarker(record.guess, "", "black", { extraClasses: ["light"] });
-    const guessCoords = L.latLng(record.guess.lat, record.guess.lon);
+    const guessCoords = moveToSameWorld(record.guess, trueCoords);
 
-    runIcons.addLayer(marker);
-    runLightIcons.addLayer(lightMarker);
+    const lightMarker = createMarker(guessCoords, "", "black", {
+      extraClasses: ["light"],
+      zIndex: 5,
+    });
+    addMarker(lightMarker);
+
+    runGuessMarkers.push({
+      coords: guessCoords,
+      label: isSelf ? "Vous" : "",
+      color,
+    });
+
+    runLineEntries.push({
+      id: `summary-line-${runIndex}-${idx}`,
+      from: trueCoords,
+      to: guessCoords,
+      color: "purple",
+      strokeOpacity: 0.85,
+      strokeWidth: 1.6,
+    });
+
     if (isSelf) {
-      const circle = L.circle(trueCoords, {
-        radius: trueCoords.distanceTo(guessCoords),
+      const circleId = `summary-circle-${runIndex}-${idx}`;
+      runCircleIds.push(circleId);
+      circles.set(circleId, {
+        id: circleId,
+        center: trueCoords,
+        radiusKm: haversineKm(trueCoords, guessCoords),
         color,
-        ...circleOff,
+        fillOpacity: 0,
+        strokeOpacity: 0.5,
+        strokeWidth: 1,
       });
-      runCircles.addLayer(circle);
     }
   }
 
-  run.on("mouseover", () => {
+  const truthEl = truthMarker.getElement();
+  truthEl.addEventListener("mouseenter", () => {
     shaded.value = true;
-    runCircles.setStyle(circleOn);
-    runLines.setStyle(lineOn);
-    runIcons.addTo(canvas);
+    clearHoverMarkers();
+    for (const id of runCircleIds) {
+      const circle = circles.get(id);
+      if (circle) {
+        circle.fillOpacity = 0.2;
+        circle.strokeOpacity = 1;
+        circle.strokeWidth = 2;
+      }
+    }
+    for (const line of runLineEntries) {
+      lines.set(line.id, line);
+    }
+    for (const item of runGuessMarkers) {
+      const m = createMarker(item.coords, item.label, item.color, { zIndex: 18 });
+      addMarker(m);
+      hoveredMarkers.push(m);
+    }
+    syncOverlay();
   });
 
-  run.on("mouseout", () => {
+  truthEl.addEventListener("mouseleave", () => {
     shaded.value = false;
-    runCircles.setStyle(circleOff);
-    runLines.setStyle(lineOff);
-    runIcons.remove();
+    clearHoverMarkers();
+    for (const id of runCircleIds) {
+      const circle = circles.get(id);
+      if (circle) {
+        circle.fillOpacity = 0;
+        circle.strokeOpacity = 0.5;
+        circle.strokeWidth = 1;
+      }
+    }
+    for (const line of runLineEntries) {
+      lines.delete(line.id);
+    }
+    syncOverlay();
   });
-
-  summaryLayers.push(runCircles, runLines, runLightIcons, runIcons, run);
 }
 
 function displayGameSummary({ places, records }: GameSummaryData): void {
   clearMap();
   for (let i = 0; i < records.length; i += 1) {
     if (places[i]) {
-      displayRunSummary(records[i], places[i]);
+      displayRunSummary(records[i], places[i], i);
     }
   }
+  syncOverlay();
 }
 
 function startCorrectionMode(summary: GameSummaryData): void {
@@ -261,11 +379,11 @@ function endCorrection(): void {
   }
 }
 
-function submitGuess(event: L.LeafletMouseEvent): void {
+function submitGuess(event: MapMouseEvent): void {
   if (!isRunning.value || store.game.hasAnswered) return;
   const data = {
-    lon: event.latlng.lng,
-    lat: event.latlng.lat,
+    lon: event.lngLat.lng,
+    lat: event.lngLat.lat,
     player: store.playerId,
   };
   addOwnMarker({ lon: data.lon, lat: data.lat });
@@ -273,7 +391,7 @@ function submitGuess(event: L.LeafletMouseEvent): void {
   store.markAnswered();
 }
 
-function ctrlClickMap(event: L.LeafletMouseEvent): void {
+function ctrlClickMap(event: MapMouseEvent): void {
   if (event.originalEvent.ctrlKey) {
     submitGuess(event);
     event.originalEvent.preventDefault();
@@ -317,7 +435,7 @@ onMounted(() => {
     bounds: params.bbox,
     maxZoom: (map) => (isMobile.value ? maxZoom : Math.max(maxZoom, map.getZoom() + 1)),
     credits: isNarrow.value ? CREDITS_SHORT : CREDITS,
-    tiles: LAYERS.satellite,
+    showLabels: false,
     borders: params.borders,
   });
 
@@ -333,7 +451,7 @@ onBeforeUnmount(() => {
 <style scoped>
 #mapid {
   height: 100%;
-  background-color: black;
+  background-color: #1c2130;
   cursor: crosshair;
 }
 
@@ -343,6 +461,10 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
+#mapid .maplibregl-canvas {
+  cursor: crosshair;
+}
+
 .shaded .truth-icon:not(:hover) {
   background-color: rgba(0, 0, 0, 0.2) !important;
 }

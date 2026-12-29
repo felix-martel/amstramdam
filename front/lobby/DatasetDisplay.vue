@@ -3,11 +3,10 @@
 </template>
 
 <script setup lang="ts">
-import L from "leaflet";
 import { computed, onMounted, ref, watch } from "vue";
 import { COLORS } from "../common/constants";
 import { useMap } from "../composables/useMap";
-import type { GeometryPoint } from "../types/game";
+import type { Coordinates, GeometryPoint } from "../types/game";
 
 const props = withDefaults(
   defineProps<{
@@ -19,7 +18,8 @@ const props = withDefaults(
   },
 );
 
-const { initialize, getCanvas, createMarker, removeAllLayers } = useMap();
+const { initialize, getCanvas, createMarker, addMarker, fitCoordinates, removeAllLayers } =
+  useMap();
 const nPoints = ref(0);
 
 const maxRank = computed(() => Math.max(10, props.difficulty * props.points.length));
@@ -28,10 +28,13 @@ function renderPoints(points: GeometryPoint[]): void {
   const canvas = getCanvas();
   if (!canvas) return;
   removeAllLayers();
-  const group = L.featureGroup().addTo(canvas);
-  if (points.length === 0) return;
+  if (points.length === 0) {
+    nPoints.value = 0;
+    return;
+  }
 
   let count = 0;
+  const coordsList: Coordinates[] = [];
   for (const point of points) {
     const [lat, lon] = point.coords;
     const extraClasses: string[] = [];
@@ -47,10 +50,11 @@ function renderPoints(points: GeometryPoint[]): void {
       small: true,
       extraClasses,
     });
-    group.addLayer(marker);
+    addMarker(marker);
+    coordsList.push({ lat, lon });
   }
   nPoints.value = count;
-  canvas.flyToBounds(group.getBounds());
+  fitCoordinates(coordsList, { padding: 24, durationMs: 450 });
 }
 
 watch(
@@ -61,7 +65,7 @@ watch(
 );
 
 onMounted(() => {
-  initialize("dataset-display", { credits: "" });
+  initialize("dataset-display", { credits: "", showLabels: false });
   if (props.points.length > 0) {
     renderPoints(props.points);
   }
@@ -92,7 +96,7 @@ div[data-selected="2"] .icon-group-2 {
 #dataset-display {
   height: 100%;
   width: 100%;
-  background-color: black;
+  background-color: #1c2130;
 }
 
 #dataset-display:after {

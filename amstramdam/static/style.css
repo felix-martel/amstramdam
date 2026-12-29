@@ -53,10 +53,17 @@ option:checked {
   display: block;
   width: 10px;
   height: 10px;
-  border-radius: 5px;
+  border-radius: 50%;
   background-color: blue;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.9);
   transition: opacity 0.2s ease-in;
   position: relative;
+}
+
+.ams-icon.small {
+  width: 6px;
+  height: 6px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
 }
 
 .ams-icon.hidden {
@@ -65,12 +72,15 @@ option:checked {
 
 .ams-icon .icon-label {
   color: white;
-  padding: 3px;
-  top: 15px;
-  left: 15px;
+  padding: 2px 5px;
+  top: 12px;
+  left: 12px;
   position: absolute;
   white-space: nowrap;
   background-color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
 }
 
 .ams-icon.purple {
@@ -83,10 +93,12 @@ option:checked {
 
 .ams-icon.transparent {
   background-color: transparent;
+  box-shadow: none;
 }
 
 .ams-icon.light {
-  background-color: rgba(0, 0, 0, 0.2);
+  background-color: rgba(0, 0, 0, 0.25);
+  box-shadow: none;
 }
 
 
@@ -124,18 +136,6 @@ input[type=range]:focus::-webkit-slider-thumb {
   width: 100%;
   /*background-color: black;*/
   position: relative;
-}
-
-
-
-
-#leaflet {
-  position: absolute;
-  top: 0;
-  left: -20px;
-  right: -20px;
-  bottom: -20px;
-  background-color: black;
 }
 
 h1.blue, h2.blue, h3.blue, h4.blue, h5.blue, h6.blue {
@@ -201,10 +201,6 @@ h1.blue, h2.blue, h3.blue, h4.blue, h5.blue, h6.blue {
   /*border-right: 1px solid lightgray;*/
 }
 
-#mapid.inverted .leaflet-tile-pane img {
-  filter: invert(1);
-}
-
 #game-creator .fieldset {
     margin: 10px 0;
 
@@ -245,11 +241,11 @@ a.low-key:hover {
   color: #2d2d2d;
 }
 
-.leaflet-control-attribution a,
-.leaflet-control-attribution a:visited,
-.leaflet-control-attribution a:active,
-.leaflet-control-attribution a:hover,
-.leaflet-control-attribution a:link {
+.maplibregl-ctrl-attrib a,
+.maplibregl-ctrl-attrib a:visited,
+.maplibregl-ctrl-attrib a:active,
+.maplibregl-ctrl-attrib a:hover,
+.maplibregl-ctrl-attrib a:link {
   color: blue;
 }
 
