@@ -545,7 +545,8 @@
         "harshness": 0.35,
         "weights*": [
           [1], [1, 1], [1, 1, 0.8]
-        ]
+        ],
+        "label*": ["Fastoche", "Moyen", "Difficile"]
       },
       {
         "map_id": "paris_landmarks",
@@ -659,7 +660,7 @@
           "label*": [
             "Normal",
             "Difficile",
-            "Diabolique"
+            "Beurdin"
           ],
           "weights*": [[1], [1, 1], [1, 1, 1]],
           "tiles": "terrain"
@@ -701,7 +702,7 @@
           "label*": [
             "Normal",
             "Corsé",
-            "Zinzin"
+            "Babache"
           ],
           "weights*": [[1], [1, 1], [1, 1, 1]],
           "tiles": "terrain"
@@ -743,7 +744,7 @@
           "label*": [
             "Normal",
             "Difficile",
-            "Diabolique"
+            "Diaoulek"
           ],
           "weights*": [[1], [1, 1], [1, 1, 1]],
           "tiles": "terrain"
@@ -764,7 +765,7 @@
           "label*": [
             "Normal",
             "Difficile",
-            "Diabolique"
+            "Gavé dur"
           ],
           "weights*": [[1], [1, 1], [1, 1, 1]],
           "tiles": "terrain"
@@ -785,7 +786,7 @@
           "label*": [
             "Normal",
             "Difficile",
-            "Fada"
+            "Macarel !"
           ],
           "weights*": [[1], [1, 1], [1, 1, 1]],
           "tiles": "terrain"
@@ -806,7 +807,7 @@
           "label*": [
             "Normal",
             "Difficile",
-            "Diabolique"
+            "Gognand"
           ],
           "weights*": [[1], [1, 1], [1, 1, 1]],
           "tiles": "terrain"
