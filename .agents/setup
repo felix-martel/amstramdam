@@ -15,14 +15,6 @@ run_step() {
   echo "[setup] $label done (${elapsed}s)"
 }
 
-ensure_uv() {
-  if command -v uv >/dev/null 2>&1; then
-    return
-  fi
-  curl -fsSL --compressed https://astral.sh/uv/install.sh | sh
-  export PATH="$HOME/.local/bin:$PATH"
-}
-
 sync_node() {
   local lock_hash stamp_file
   lock_hash="$(sha256sum package-lock.json | awk '{print $1}')"
@@ -35,20 +27,17 @@ sync_node() {
   printf '%s\n' "$lock_hash" > "$stamp_file"
 }
 
-build_frontend() {
-  local manifest="amstramdam/static/dist/.vite/manifest.json"
-  if [[ -f "$manifest" ]]; then
+build_assets() {
+  if [[ -f "dist/index.html" && -f "public/datasets/manifest.json" ]]; then
     local newer
-    newer="$(find front vite.config.ts tsconfig.json package-lock.json -newer "$manifest" -print -quit 2>/dev/null || true)"
+    newer="$(find front server scripts datasets.json vite.config.ts tsconfig.json package-lock.json -newer dist/index.html -print -quit 2>/dev/null || true)"
     if [[ -z "$newer" ]]; then
-      echo "[setup] frontend dist is up to date, skipping vite build"
+      echo "[setup] dist/ and compiled datasets are up to date, skipping build"
       return
     fi
   fi
   npm run build
 }
 
-run_step "Ensure uv" ensure_uv
-run_step "Sync Python dependencies" uv sync --frozen
 run_step "Sync Node dependencies" sync_node
-run_step "Build frontend assets" build_frontend
+run_step "Build datasets and frontend assets" build_assets

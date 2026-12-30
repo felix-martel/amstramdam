@@ -1,4 +1,0 @@
-{$DOMAIN:amstramdam.com} {
-	encode zstd gzip
-	reverse_proxy amstramdam:8000
-}

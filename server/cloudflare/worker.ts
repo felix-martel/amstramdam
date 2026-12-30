@@ -30,6 +30,7 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
   {
     main: import.meta.url,
     ...(process.env.AMSTRAMDAM_DOMAIN ? { domain: process.env.AMSTRAMDAM_DOMAIN } : {}),
+    ...(process.env.PORT ? { dev: { port: Number(process.env.PORT) } } : {}),
     assets: {
       directory: "./dist",
       runWorkerFirst: [

@@ -13,29 +13,8 @@ permissions:
   contents: read
 
 jobs:
-  backend:
-    name: Backend (Python)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up uv and Python
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-          python-version: "3.12"
-      - name: Install Python dependencies
-        run: uv sync --frozen
-      - name: Lint with ruff
-        run: |
-          uv run ruff check amstramdam server.py tests
-          uv run ruff format --check amstramdam server.py tests
-      - name: Typecheck with mypy
-        run: uv run mypy amstramdam
-      - name: Run pytest
-        run: uv run pytest -v
-
-  frontend:
-    name: Frontend (Vite / Vue / TypeScript)
+  check:
+    name: Typecheck, Lint, Test & Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,29 +23,13 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-      - name: Install Node dependencies
+      - name: Install dependencies
         run: npm ci
-      - name: Typecheck with vue-tsc
+      - name: Typecheck
         run: npm run typecheck
-      - name: Lint with ESLint
+      - name: Lint
         run: npm run lint
-      - name: Run Vitest
+      - name: Run unit tests
         run: npm run test
-      - name: Build production assets
+      - name: Build datasets & frontend bundle
         run: npm run build
-
-  docker:
-    name: Docker image build
-    runs-on: ubuntu-latest
-    needs: [backend, frontend]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          build-args: |
-            APP_COMMIT_SHA=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max

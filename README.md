@@ -1,94 +1,43 @@
 # am·stram·dam
 
-<a href="https://github.com/felix-martel/amstramdam/actions"><img src="https://img.shields.io/github/actions/workflow/status/felix-martel/amstramdam/ci.yml"></a>
-<a href="https://github.com/felix-martel/amstramdam/releases"><img src="https://img.shields.io/github/v/release/felix-martel/amstramdam"></a>
-<a href="https://github.com/felix-martel/amstramdam/commits/master"><img src="https://img.shields.io/github/last-commit/felix-martel/amstramdam"></a>
-
-*Le jeu original est accessible ici : [jeux-geographiques.com](https://www.jeux-geographiques.com/)*
-
-Le but est de localiser des villes de France et du monde le plus précisément et le plus rapidement possible, sur le modèle de Jeux Géographiques.
+Multiplayer geography guessing game built with **Effect 4**, **Alchemy (`alchemy.run`)**, **Cloudflare Workers + Durable Objects + D1**, **Vue 3.5**, **Pinia**, **Vite 8**, and **MapLibre GL**.
 
 ## Architecture
 
-- **Backend** : Python 3.12+, Flask 3, Flask-SocketIO (`gevent-websocket` + Gunicorn), Pydantic Settings, gestion de dépendances via `uv`.
-- **Frontend** : Vue 3.5 (`<script setup lang="ts">`), Pinia, TypeScript, Vite, Leaflet, FontAwesome bundlé localement.
-- **Déploiement** : Image Docker multi-étapes exposant le port `8000` (configurable via `PORT`) et un healthcheck sur `/health`.
+- **`alchemy.run.ts`**: Infrastructure-as-Effects stack declaring the Cloudflare Worker (`AppWorker`), Durable Objects (`GameRoomDO`, `LobbyDO`), and D1 database (`Database`).
+- **`server/domain/`**: Pure Effect 4 game engine (`geo.ts`, `protocol.ts`, `scoring.ts`, `datasets.ts`, `game.ts`, `names.ts`) with zero Cloudflare coupling.
+- **`server/cloudflare/`**: Thin Cloudflare Workers & Durable Objects adapters:
+  - `GameRoomDO`: one Durable Object per game room using Hibernatable WebSockets, SQLite-backed DO storage, DO Alarms for round/pause timers, and async anonymized guess persistence to D1.
+  - `LobbyDO`: singleton Durable Object managing room name allocation and public room discovery.
+  - `AppWorker`: HTTP router, per-request CSP nonce & page data injection, static asset serving, and WebSocket upgrade forwarding.
+- **`scripts/build-datasets.ts`**: Build-time compiler transforming `datasets.json` + `data/` into edge-cached static JSON files (`public/datasets/`) and name pools (`server/domain/namePools.ts`).
+- **`front/`**: Vue 3.5 (`<script setup lang="ts">`) + Pinia + MapLibre GL (`Monolith Topo` style) + native WebSocket client (`front/composables/useGameSocket.ts`).
+- **`migrations/`**: D1 SQLite migrations (`guesses` and `leaderboard_runs` tables).
 
-## Source des données
-
-am·stram·dam agrège des données provenant des sources suivantes :
-
-| Source | Licence | Utilisation |
-| :-     | :-      | :-          |
-| [World Cities Database](https://simplemaps.com/data/world-cities) | [Creative Commons BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Villes du monde (hors capitales) |
-| [NosDonnées.FR](https://www.data.gouv.fr/fr/datasets/listes-des-communes-geolocalisees-par-regions-departements-circonscriptions-nd/) | [Open Database License](https://opendatacommons.org/licenses/odbl/summary/) | Villes de France |
-| [DBpedia](http://dbpedia.org) | [Creative Commons BY-SA 3.0](http://en.wikipedia.org/wiki/Wikipedia:Text_of_Creative_Commons_Attribution-ShareAlike_3.0_Unported_License) | Événements |
-| [DBpedia FR](http://fr.dbpedia.org) | [Creative Commons BY-SA 3.0](http://en.wikipedia.org/wiki/Wikipedia:Text_of_Creative_Commons_Attribution-ShareAlike_3.0_Unported_License) | Capitales, préfectures, monuments et métro parisiens |
-| [data.gouv.fr](https://www.data.gouv.fr/fr/datasets/aires-et-produits-aoc-aop-et-igp/) | [Licence Ouverte](https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf) | Spécialités, vins, fromages |
-| [transport.data.gouv.fr](https://transport.data.gouv.fr/datasets/horaires-theoriques-du-reseau-transports-en-commun-lyonnais?locale=en) | Licence mobilité | Métro lyonnais |
-| [Wikidata](https://www.wikidata.org) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | Régions naturelles |
-
-[👉 Signaler un oubli](https://github.com/felix-martel/amstramdam/issues/new/choose)
-
-## Développement local
-
-Prérequis : `uv` (Python 3.12+) et Node.js 20+.
+## Local development
 
 ```bash
-uv sync
-npm ci
-npm run build
-```
-
-Lancer le serveur en mode développement :
-
-```bash
-uv run python server.py --debug
-```
-
-Pour activer le rechargement à chaud (HMR) du front-end avec Vite :
-
-```bash
-# Terminal 1
+npm install
 npm run dev
-
-# Terminal 2
-VITE_DEV_SERVER_URL=http://localhost:5173 uv run python server.py --debug
 ```
 
-## Vérifications et tests
+`npm run dev` compiles the datasets, builds the Vite multi-page assets, and boots the full Cloudflare Worker + Durable Objects + D1 stack locally in `workerd` at `http://localhost:1337`.
+
+## Checks
 
 ```bash
-# Backend
-uv run ruff check amstramdam server.py tests
-uv run ruff format --check amstramdam server.py tests
-uv run mypy amstramdam
-uv run pytest
-
-# Frontend
 npm run typecheck
 npm run lint
 npm run test
 npm run build
 ```
 
-## Docker
+## Deploying to Cloudflare
+
+Configure two GitHub Actions secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) or authenticate locally with `npx alchemy profile`, then run:
 
 ```bash
-docker build -t amstramdam .
-docker run --rm -p 8000:8000 -e SECRET_KEY="$(openssl rand -hex 32)" amstramdam
+AMSTRAMDAM_DOMAIN=amstramdam.com ALCHEMY_STATE=cloudflare npm run deploy
 ```
 
-Variables d'environnement principales :
-
-| Variable | Défaut | Description |
-| :- | :- | :- |
-| `PORT` | `8000` | Port HTTP d'écoute |
-| `SECRET_KEY` | aléatoire | Clé de signature des sessions Flask (à définir en production) |
-| `FORCE_HTTPS` | `0` | Active la redirection HTTPS, `Secure` sur les cookies et HSTS |
-| `TRUST_PROXY` | `1` | Active `ProxyFix` derrière un reverse proxy |
-| `ALLOWED_ORIGINS` | vide (same-origin) | Liste d'origines CORS Socket.IO séparées par des virgules |
-| `IS_STAGING` | `0` | Affiche le badge `beta` sur le titre |
-| `APP_VERSION` | `dev` | Version affichée en pied de page |
-| `APP_COMMIT_SHA` | vide | SHA court ajouté à la version affichée |
-| `EDITOR_ACCESS_KEY` / `EDITOR_COMMIT_KEY` | vide | Clés d'accès pour `/editor` et `/commit/<dataset>` |
+Pushes to `master` automatically run CI and trigger `.github/workflows/deploy.yml` once the Cloudflare secrets are configured.

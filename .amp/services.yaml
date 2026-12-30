@@ -1,10 +1,7 @@
 services:
   amstramdam:
-    command: uv run gunicorn -k geventwebsocket.gunicorn.workers.GeventWebSocketWorker -w 1 --bind 0.0.0.0:"$PORT" amstramdam.wsgi:app
+    command: npx alchemy dev --no-input
     health: /health
-    env:
-      DEBUG: "0"
-      LOG_LEVEL: INFO
     portal:
       url: /
       title: am·stram·dam

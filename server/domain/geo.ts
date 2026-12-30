@@ -43,7 +43,7 @@ export const normalizeCoordinates = Effect.fnUntraced(function* (
     });
   }
   const wrappedLon = ((((lon + 180) % 360) + 360) % 360) - 180;
-  return { lon: wrappedLon === -0 ? 0 : wrappedLon, lat: lat === -0 ? 0 : lat };
+  return { lon: wrappedLon === 0 ? 0 : wrappedLon, lat: lat === 0 ? 0 : lat };
 });
 
 function haversineKm(a: LonLat, b: LonLat): number {
