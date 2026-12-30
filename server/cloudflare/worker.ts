@@ -24,12 +24,19 @@ interface AssetsFetcher {
 }
 
 const APP_VERSION = "4.0.0-cf";
+const customDomain = process.env.AMSTRAMDAM_DOMAIN?.trim() || "";
+const domainConfig = customDomain
+  ? customDomain.startsWith("www.")
+    ? customDomain
+    : { name: customDomain, aliases: [`www.${customDomain}`] }
+  : undefined;
 
 export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
   "AppWorker",
   {
     main: import.meta.url,
-    ...(process.env.AMSTRAMDAM_DOMAIN ? { domain: process.env.AMSTRAMDAM_DOMAIN } : {}),
+    ...(domainConfig ? { domain: domainConfig } : {}),
+    ...(customDomain ? { env: { CANONICAL_DOMAIN: customDomain } } : {}),
     ...(process.env.PORT ? { dev: { port: Number(process.env.PORT) } } : {}),
     assets: {
       directory: "./dist",
@@ -58,6 +65,15 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
         const request = yield* HttpServerRequest.HttpServerRequest;
         const urlOpt = HttpServerRequest.toURL(request);
         const url = Option.getOrElse(urlOpt, () => new URL("http://localhost/"));
+
+        // Redirect www.<domain> -> <domain> (301) preserving path and query
+        const canonicalDomain = String(env.CANONICAL_DOMAIN ?? "");
+        if (canonicalDomain && !canonicalDomain.startsWith("www.") && url.hostname === `www.${canonicalDomain}`) {
+          const target = new URL(url.toString());
+          target.hostname = canonicalDomain;
+          return HttpServerResponse.redirect(target.toString(), { status: 301 });
+        }
+
         const pathname = url.pathname;
         const method = request.method;
         const isHttps = url.protocol === "https:";
