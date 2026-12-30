@@ -22,7 +22,7 @@
 24,Bataille de Koursk,"51° 30′ 04″ N, 36° 03′ 05″ E",1943,Koursk,URSS,36.05138888888889,51.50111111111111,Bataille de Koursk (1943),36.05138888888889
 25,Bataille de Stalingrad,"48° 42′ 00″ N, 44° 29′ 00″ E",1942-1943,Stalingrad,URSS,44.483333333333334,48.7,Bataille de Stalingrad (1942-1943),44.483333333333334
 26,Soulèvement du ghetto de Varsovie,"52° 14′ 46″ N, 20° 59′ 45″ E",1943,Varsovie,Pologne,20.995833333333334,52.24611111111111,Soulèvement du ghetto de Varsovie (1943),20.995833333333334
-27,Libération du camp d'Auschwitz,"50° 02′ 11,84″ N, 19° 10′ 33,23″ E",1944,Auschwitz,Pologne,19.175833,50.036389,Libération du camp d'Auschwitz (1944),19.175833
+27,Libération du camp d'Auschwitz,"50° 02′ 11,84″ N, 19° 10′ 33,23″ E",1945,Auschwitz,Pologne,19.175833,50.036389,Libération du camp d'Auschwitz (1945),19.175833
 28,Procès de Nuremberg,"49° 27′ 00″ N, 11° 05′ 00″ E",1945-1946,Nuremberg,Allemagne,11.083333333333334,49.45,Procès de Nuremberg (1945-1946),11.083333333333334
 29,Assaut du Maquis Vercors,"44° 53′ 46″ N, 5° 22′ 15″ E",1944,Vercors,France,5.370833333333333,44.89611111111111,Assaut du Maquis Vercors (1944),5.370833333333333
 30,Massacre d'Oradour-sur-Glane,"45° 55′ 41″ N, 1° 02′ 28″ E",1944,Oradour,France,1.0411111111111113,45.92805555555555,Massacre d'Oradour-sur-Glane (1944),1.0411111111111113
@@ -109,7 +109,7 @@
 126,Prise de pouvoir de Nasser,"30° 02′ 40″ N, 31° 14′ 44″ E",1952,Le Caire,Egypte,31.245555555555555,30.044444444444448,Prise de pouvoir de Nasser (1952),31.245555555555555
 127,Renversement de Batista par Fildel Castro,"23° 08′ 30″ N, 82° 21′ 24″ W",1959,La Havane,Cuba,-82.35666666666665,23.141666666666666,Renversement de Batista par Fildel Castro (1959),-82.35666666666665
 128,Soulèvement tibétain,"29° 39′ 11″ N, 91° 07′ 55″ E",1959,Lhassa,Tibet,91.13194444444444,29.653055555555554,Soulèvement tibétain (1959),91.13194444444444
-129,Assassinat de John F. Kennedy,"32° 46′ 45″ N, 96° 48′ 32″ W",1953,Dallas,USA,-96.80888888888889,32.77916666666667,Assassinat de John F. Kennedy (1953),-96.80888888888889
+129,Assassinat de John F. Kennedy,"32° 46′ 45″ N, 96° 48′ 32″ W",1963,Dallas,USA,-96.80888888888889,32.77916666666667,Assassinat de John F. Kennedy (1963),-96.80888888888889
 130,Crise des missiles de Cuba,"23° 07′ 00″ N, 82° 23′ 19″ W",1962,,Cuba,-82.38861111111112,23.116666666666667,Crise des missiles de Cuba (1962),-82.38861111111112
 131,Crise d'Octobre au Québec,"45° 28′ 53″ N, 73° 36′ 02″ W",1970,Westmount,Canada,-73.60055555555554,45.481388888888894,Crise d'Octobre au Québec (1970),-73.60055555555554
 132,Prise d'otage des JO de 1972,"48° 10′ 47″ N, 11° 32′ 58″ E",1972,Munich,RFA,11.549444444444445,48.17972222222222,Prise d'otage des JO de 1972,11.549444444444445
@@ -121,7 +121,7 @@
 138,Ouverture du tunnel sous la Manche,"50° 55′ 22″ N, 1° 46′ 48″ E",1994,Pas de Calais,France/Royaume-Uni,1.78,50.922777777777775,Ouverture du tunnel sous la Manche (1994),1.78
 139,Manifestations de la place Tian'anmen,"39° 54′ 12″ N, 116° 23′ 30″ E",1989,Pékin,Chine,116.39166666666668,39.90333333333333,Manifestations de la place Tian'anmen (1989),116.39166666666668
 140,Procès de Ceausescu,"44° 55′ 28″ N, 25° 27′ 26″ E",1989,Targoviste,Roumanie,25.45722222222222,44.92444444444444,Procès de Ceausescu (1989),25.45722222222222
-141,Arrestation de Aung San Suu Kyi,"16° 48′ N, 96° 09′ E",1990,Rangoun,Myanmar,96.15,16.8,Arrestation de Aung San Suu Kyi (1990),96.15
+141,Arrestation de Aung San Suu Kyi,"16° 48′ N, 96° 09′ E",1989,Rangoun,Myanmar,96.15,16.8,Arrestation de Aung San Suu Kyi (1989),96.15
 142,Première Intifada,"31° 32′ 21″ N, 34° 29′ 58″ E",1987,Jabaliya,Palestine,34.49944444444444,31.539166666666667,Première Intifada (1987),34.49944444444444
 143,Pablo Escobar est abattu par la police,"6° 14′ 00″ N, 75° 34′ 00″ W",1993,Medellin,Colombie,-75.56666666666666,6.233333333333333,Pablo Escobar est abattu par la police (1993),-75.56666666666666
 144,Massacre de Srebrenica,"44° 06′ 23″ N, 19° 17′ 49″ E",1995,Srebrenica,Bosnie,19.296944444444446,44.10638888888889,Massacre de Srebrenica (1995),19.296944444444446
