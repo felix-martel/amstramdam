@@ -50,4 +50,4 @@ jobs:
 
           npm ci
           npm run build
-          npx alchemy deploy --stage prod --no-input
+          npx alchemy deploy --stage prod --yes --no-input
