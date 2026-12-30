@@ -10,6 +10,7 @@ import {
   launchRoom,
   removePlayer,
   renamePlayer,
+  resultsDurationSeconds,
   startCurrentRun,
   submitGuess,
   terminateRoom,
@@ -158,7 +159,7 @@ describe("geo", () => {
 });
 
 describe("protocol params & nicknames", () => {
-  it("clamps numeric params and parses boolean flags", () => {
+  it("clamps difficulty, parses boolean flags, and ignores round settings from the client", () => {
     const params = parseGameParams({
       map: "france",
       difficulty: "99",
@@ -170,9 +171,8 @@ describe("protocol params & nicknames", () => {
     expect(params.datasetName).toBe("france");
     expect(params.level).toBe(10);
     expect(params.isPublic).toBe(true);
-    expect(params.nRuns).toBe(50);
-    expect(params.runDuration).toBe(2);
-    expect(params.waitDuration).toBe(1);
+    expect(params.nRuns).toBe(10);
+    expect(params.runDuration).toBe(10);
   });
 
   it("cleans and truncates nicknames safely", () => {
@@ -311,11 +311,15 @@ describe("scoring & game state machine", () => {
     expect(distScore(140, 172, 1000, true, "line")).toBe(0);
   });
 
+  it("keeps results on screen longer when more players share them", () => {
+    expect([1, 2, 3, 4, 12].map(resultsDurationSeconds)).toEqual([2.5, 4, 4, 7, 7]);
+  });
+
   it("runs a complete multi-player game lifecycle and guards duplicate guesses", async () => {
     const smallMap = makeTestMap(12);
     let room = createRoomState({
       name: "Tyras",
-      params: parseGameParams({ map: "test_fr", runs: 2, public: true }),
+      params: { ...parseGameParams({ map: "test_fr", public: true }), nRuns: 2 },
       map: smallMap,
       nowMs: 1_000,
     });

@@ -16,6 +16,7 @@ import {
   launchRoom,
   removePlayer,
   renamePlayer,
+  resultsDurationSeconds,
   type RoomAlarmSchedule,
   startCurrentRun,
   submitGuess,
@@ -156,6 +157,7 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
         }
 
         const finished = finishCurrentRun(room);
+        const waitSeconds = resultsDurationSeconds(finished.room.players.length);
         yield* broadcast({
           type: "status-update",
           payload: {
@@ -165,6 +167,7 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
               answer: finished.answer,
               leaderboard: finished.leaderboard,
               done: finished.done,
+              wait_time: waitSeconds,
             },
           },
         });
@@ -172,7 +175,7 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
         // Persist anonymized guesses for future ghost clouds asynchronously
         yield* state.waitUntil(persistGuessesToD1(room, finished.records).pipe(Effect.ignore));
 
-        const atMs = Date.now() + finished.room.params.waitDuration * 1000;
+        const atMs = Date.now() + waitSeconds * 1000;
         if (finished.done) {
           yield* scheduleAlarm(finished.room, {
             kind: "terminate",

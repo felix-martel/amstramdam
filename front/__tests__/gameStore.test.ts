@@ -64,7 +64,6 @@ describe("useGameStore", () => {
     const store = useGameStore();
     store.setGameParams({
       map: "world",
-      wait_time: 5,
       bbox: [
         [60, -10],
         [-40, 120],
@@ -111,9 +110,11 @@ describe("useGameStore", () => {
         answer: { name: "Paris", lon: 2.35, lat: 48.85 },
         leaderboard: [{ player: "p1", score: 1500, dist: 5, delta: 1.5 }],
         done: true,
+        wait_time: 2.5,
       },
     });
     expect(store.showResults).toBe(true);
+    expect(store.ui.state.duration).toBe(2.5);
 
     store.updateStatus({
       status: GAME_STATUS.FINISHED,

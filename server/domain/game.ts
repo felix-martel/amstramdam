@@ -137,7 +137,6 @@ export function getClientPageParams(
 ): ClientGamePageParams {
   return {
     map: room.params.datasetName,
-    wait_time: room.params.waitDuration,
     bbox: room.bbox,
     ssl_disabled: sslDisabled,
     difficulty: room.params.level,
@@ -401,6 +400,12 @@ export function getFinalResults(room: GameRoomState) {
       ...(run.place.haloGeometry ? { haloGeometry: run.place.haloGeometry } : {}),
     })),
   };
+}
+
+/** Seconds the results of a run stay on screen: more players, more to read. */
+export function resultsDurationSeconds(playerCount: number): number {
+  if (playerCount <= 1) return 2.5;
+  return playerCount <= 3 ? 4 : 7;
 }
 
 export function finishCurrentRun(room: GameRoomState): {

@@ -398,7 +398,7 @@ export const useGameStore = defineStore("game", {
         transition: true,
         hint: false,
         message,
-        duration: this.params?.wait_time ?? 5,
+        duration: payload.wait_time,
       };
       this.leaderboard = [...payload.leaderboard];
       this.ui.resultBox = true;

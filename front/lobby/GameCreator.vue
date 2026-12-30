@@ -32,43 +32,11 @@
         <input id="public-checkbox" v-model="isPublic" name="public" type="checkbox" />
       </div>
 
-      <CollapsibleDiv :collapsed="!showOptions">
-        <div class="fieldset">
-          <label for="n-runs-input">Manches</label>
-          <input type="number" name="runs" id="n-runs-input" v-model.number="runs" min="1" max="50" />
-        </div>
-        <div class="fieldset">
-          <label for="duration-input">Durée d'une manche</label>
-          <input
-            type="number"
-            name="duration"
-            id="duration-input"
-            v-model.number="duration"
-            min="2"
-            max="60"
-          />
-        </div>
-        <div class="fieldset">
-          <label for="wait-input">Durée entre les manches</label>
-          <input
-            type="number"
-            name="wait_time"
-            id="wait-input"
-            v-model.number="waitDuration"
-            min="1"
-            max="30"
-          />
-        </div>
-      </CollapsibleDiv>
-
       <div class="buttons">
         <div class="left-buttons">
           <button @click="submit" id="new-game-button" type="submit">C'est parti</button>
           <slot />
         </div>
-        <a class="low-key" @click="showOptions = !showOptions">
-          {{ showOptions ? "Moins d'options" : "Plus d'options" }}
-        </a>
       </div>
     </form>
   </div>
@@ -76,7 +44,6 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import CollapsibleDiv from "../components/CollapsibleDiv.vue";
 import type { CreateGameFormValues, DatasetGroup, DatasetInfo } from "../types/game";
 import MapSelector from "./MapSelector.vue";
 
@@ -101,14 +68,9 @@ const emit = defineEmits<{
   launch: [params: CreateGameFormValues];
 }>();
 
-const runs = ref(10);
 const selectedMap = ref<DatasetInfo | null>(null);
 const difficulty = ref(0);
-const duration = ref(10);
-const waitDuration = ref(7);
-const allowZoom = ref(true);
 const isPublic = ref(true);
-const showOptions = ref(false);
 
 const currentMap = computed<DatasetInfo | null>({
   get: () => selectedMap.value,
@@ -124,10 +86,6 @@ const currentMap = computed<DatasetInfo | null>({
 const gameParams = computed<CreateGameFormValues>(() => ({
   map: selectedMap.value?.map_id ?? "world",
   difficulty: difficulty.value,
-  runs: runs.value,
-  duration: duration.value,
-  wait_time: waitDuration.value,
-  zoom: allowZoom.value,
   public: isPublic.value,
 }));
 

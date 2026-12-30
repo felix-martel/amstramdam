@@ -122,12 +122,6 @@ export interface CompiledMap {
   readonly levels: ReadonlyArray<CompiledLevel>;
 }
 
-export const MIN_RUNS = 1;
-export const MAX_RUNS = 50;
-export const MIN_DURATION = 2;
-export const MAX_DURATION = 60;
-export const MIN_WAIT_DURATION = 1;
-export const MAX_WAIT_DURATION = 30;
 export const LAUNCH_COUNTDOWN_SECONDS = 3;
 export const MAX_CHAT_MESSAGE_LENGTH = 500;
 
@@ -135,7 +129,6 @@ export interface GameSettings {
   readonly scoreMultiplier: number;
   readonly nRuns: number;
   readonly runDuration: number;
-  readonly waitDuration: number;
   readonly maxDurationForTimeBonus: number;
   readonly addNonLinearBonus: boolean;
   readonly allowZoom: boolean;
@@ -146,7 +139,6 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   scoreMultiplier: 1000,
   nRuns: 10,
   runDuration: 10,
-  waitDuration: 5,
   maxDurationForTimeBonus: 5,
   addNonLinearBonus: true,
   allowZoom: false,
@@ -158,14 +150,12 @@ export interface GameCreateParams {
   readonly level: number;
   readonly isPublic: boolean;
   readonly isPermanent: boolean;
-  readonly waitDuration: number;
   readonly nRuns: number;
   readonly runDuration: number;
 }
 
 export interface ClientGamePageParams {
   readonly map: string;
-  readonly wait_time: number;
   readonly bbox: [[number, number], [number, number]];
   readonly ssl_disabled: boolean;
   readonly difficulty: number;
@@ -208,14 +198,8 @@ export function parseGameParams(
     level: parseIntClamped(data.difficulty, 0, 0, 10),
     isPublic: parseBool(data.public, false),
     isPermanent: false,
-    nRuns: parseIntClamped(data.runs, defaults.nRuns, MIN_RUNS, MAX_RUNS),
-    runDuration: parseIntClamped(data.duration, defaults.runDuration, MIN_DURATION, MAX_DURATION),
-    waitDuration: parseIntClamped(
-      data.wait_time,
-      defaults.waitDuration,
-      MIN_WAIT_DURATION,
-      MAX_WAIT_DURATION,
-    ),
+    nRuns: defaults.nRuns,
+    runDuration: defaults.runDuration,
   };
 }
 

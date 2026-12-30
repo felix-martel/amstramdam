@@ -63,7 +63,6 @@ export interface AnswerCoordinates extends Coordinates {
 
 export interface GameParams {
   map: string;
-  wait_time: number;
   bbox: [[number, number], [number, number]];
   ssl_disabled: boolean;
   difficulty: number;
@@ -155,6 +154,8 @@ export interface CorrectionStatusPayload {
   answer: AnswerCoordinates;
   leaderboard: LeaderboardEntry[];
   done: boolean;
+  /** Seconds before the next run (or the final ranking) starts. */
+  wait_time: number;
 }
 
 export interface FinishedStatusPayload {
@@ -236,9 +237,5 @@ export type ChatItem =
 export interface CreateGameFormValues {
   map: string;
   difficulty: number;
-  runs: number;
-  duration: number;
-  wait_time: number;
-  zoom: boolean;
   public: boolean;
 }

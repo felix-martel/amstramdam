@@ -18,7 +18,7 @@ const props = defineProps<{
 }>();
 
 const store = useGameStore();
-const count = ref(props.duration);
+const count = ref(Math.ceil(props.duration));
 let intervalId: number | undefined;
 
 function clearTimer(): void {
@@ -30,13 +30,15 @@ function clearTimer(): void {
 
 function start(duration: number): void {
   clearTimer();
-  count.value = duration;
+  const endsAt = performance.now() + duration * 1000;
+  count.value = Math.ceil(duration);
   intervalId = window.setInterval(() => {
-    count.value -= 1;
-    if (count.value <= 0) {
+    // Durations can be fractional (2.5 s), so count down from the end time
+    count.value = Math.max(0, Math.ceil((endsAt - performance.now()) / 1000));
+    if (count.value === 0) {
       clearTimer();
     }
-  }, 1000);
+  }, 100);
 }
 
 onMounted(() => start(props.duration));

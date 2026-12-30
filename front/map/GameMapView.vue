@@ -353,7 +353,7 @@ function drawAnimatedCircle(
   });
 }
 
-function autoZoomOnResults(results: GuessRecord[]): void {
+function autoZoomOnResults(results: GuessRecord[], waitSec: number): void {
   const canvas = getCanvas();
   if (!canvas || !store.autozoom || results.length === 0 || answerPoints.length === 0) return;
 
@@ -381,7 +381,6 @@ function autoZoomOnResults(results: GuessRecord[]): void {
     maxZoom,
   });
 
-  const waitSec = store.params?.wait_time ?? 5;
   const resetDelayMs = Math.max(
     0,
     1000 * (waitSec - 2 * MAP_ANIMATION.duration - MAP_ANIMATION.deltaPad),
@@ -393,7 +392,11 @@ function autoZoomOnResults(results: GuessRecord[]): void {
   }, resetDelayMs);
 }
 
-function displayResults(answer: AnswerCoordinates, results: GuessRecord[]): void {
+function displayResults(
+  answer: AnswerCoordinates,
+  results: GuessRecord[],
+  waitSec: number,
+): void {
   if (!groundTruth) {
     addTrueMarker(answer);
   }
@@ -426,7 +429,7 @@ function displayResults(answer: AnswerCoordinates, results: GuessRecord[]): void
   });
 
   void Promise.all(animations).then(() => {
-    autoZoomOnResults(results);
+    autoZoomOnResults(results, waitSec);
   });
 }
 
@@ -618,7 +621,7 @@ function ctrlClickMap(event: MapMouseEvent): void {
 
 socket.on<StatusUpdateEvent>("status-update", (event) => {
   if (event.status === GAME_STATUS.CORRECTION) {
-    displayResults(event.payload.answer, event.payload.results);
+    displayResults(event.payload.answer, event.payload.results, event.payload.wait_time);
   } else if (
     event.status === GAME_STATUS.RUNNING ||
     event.status === GAME_STATUS.LAUNCHING
