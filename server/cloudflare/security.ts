@@ -76,16 +76,3 @@ export function withSecurityHeaders(
   }
   return HttpServerResponse.setHeaders(response, headers);
 }
-
-export function constantTimeEqual(a: string | null | undefined, b: string | undefined): boolean {
-  if (!a || !b) return false;
-  const enc = new TextEncoder();
-  const ab = enc.encode(a);
-  const bb = enc.encode(b);
-  if (ab.length !== bb.length) return false;
-  let diff = 0;
-  for (let i = 0; i < ab.length; i += 1) {
-    diff |= ab[i] ^ bb[i];
-  }
-  return diff === 0;
-}

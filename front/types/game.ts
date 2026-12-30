@@ -42,10 +42,6 @@ export interface LobbyPageData {
   appConfig: AppConfig;
 }
 
-export interface EditorPageData {
-  datasets: DatasetGroup[];
-}
-
 export type TargetGeometry =
   | GeoJSON.Polygon
   | GeoJSON.MultiPolygon
@@ -217,14 +213,6 @@ export interface DatasetGeometryResponse {
   bbox: [[number, number], [number, number]];
   points: GeometryPoint[];
   stats: Record<string, unknown>;
-}
-
-export interface EditableDatasetResponse {
-  dataset: string;
-  points: Array<Record<string, unknown>>;
-  bbox: [[number, number], [number, number]];
-  columns: string[];
-  converter: Record<string, string>;
 }
 
 export type ChatNotificationContent =

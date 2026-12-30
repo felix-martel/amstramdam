@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import { buildGeometryPreview, exportEditedCsv, samplePlaces } from "../domain/datasets";
+import { buildGeometryPreview, samplePlaces } from "../domain/datasets";
 import {
   addOrReconnectPlayer,
   createRoomState,
@@ -25,7 +25,6 @@ import { cleanNickname, isValidNickname } from "../domain/names";
 import {
   type CompiledLevel,
   type CompiledMap,
-  type EditorDatasetAsset,
   parseGameParams,
 } from "../domain/protocol";
 import { distScore, scoreGuess } from "../domain/scoring";
@@ -254,30 +253,6 @@ describe("datasets", () => {
     expect(preview.dataset).toBe("Test France");
     expect(preview.points).toHaveLength(2);
     expect(preview.points[0].coords).toHaveLength(2);
-  });
-
-  it("exports edited CSV with updates and newly created points", () => {
-    const asset: EditorDatasetAsset = {
-      dataset: "Sample",
-      bbox: [
-        [49, 2],
-        [45, 5],
-      ],
-      columns: ["city", "lat", "lng", "pid"],
-      converter: { place: "city", lat: "lat", lon: "lng" },
-      points: [
-        { pid: 0, city: "Paris", lat: "48.85", lng: "2.35" },
-        { pid: 1, city: "Lyon", lat: "45.76", lng: "4.83" },
-      ],
-    };
-    const csv = exportEditedCsv(asset, {
-      update: { "0": { city: "Paris, FR" } },
-      create: [{ city: "Nice", lat: "43.7", lng: "7.26" }],
-    });
-    expect(csv).toContain('"Paris, FR",48.85,2.35');
-    expect(csv).toContain("Lyon,45.76,4.83");
-    expect(csv).toContain("Nice,43.7,7.26");
-    expect(csv).not.toContain("pid");
   });
 });
 

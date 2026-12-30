@@ -103,7 +103,7 @@ watch(
 );
 
 onMounted(() => {
-  initialize("dataset-display", { credits: "", showLabels: false });
+  initialize("dataset-display", { credits: "" });
   if (props.points.length > 0) {
     renderPoints(props.points);
   }

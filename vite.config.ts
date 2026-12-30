@@ -14,7 +14,6 @@ export default defineConfig({
       input: {
         lobby: resolve(import.meta.dirname, "index.html"),
         main: resolve(import.meta.dirname, "game.html"),
-        editor: resolve(import.meta.dirname, "editor.html"),
       },
     },
   },

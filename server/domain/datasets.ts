@@ -1,5 +1,5 @@
 import { type GeometryKind, getGeometryKind, type TargetGeometry } from "./geo";
-import type { CompiledLevel, CompiledMap, CompiledPlace, EditorDatasetAsset } from "./protocol";
+import type { CompiledLevel, CompiledMap, CompiledPlace } from "./protocol";
 
 export interface DatasetGeometryPreview {
   readonly dataset: string;
@@ -150,62 +150,4 @@ export function buildGeometryPreview(
     })),
     stats: {},
   };
-}
-
-function escapeCsvField(value: unknown): string {
-  const text = value === null || value === undefined ? "" : String(value);
-  if (/[",\r\n]/.test(text)) {
-    return `"${text.replace(/"/g, '""')}"`;
-  }
-  return text;
-}
-
-export function exportEditedCsv(
-  asset: EditorDatasetAsset,
-  changes: {
-    readonly create?: ReadonlyArray<Record<string, unknown>>;
-    readonly update?: Readonly<Record<string, Record<string, unknown>>>;
-  },
-): string {
-  const exportColumns = asset.columns.filter((c) => c !== "pid");
-  const rowsByPid = new Map<number, Record<string, unknown>>();
-  const order: number[] = [];
-
-  for (const row of asset.points) {
-    const pid = Number(row.pid);
-    rowsByPid.set(pid, { ...row });
-    order.push(pid);
-  }
-
-  for (const [pidStr, patch] of Object.entries(changes.update ?? {})) {
-    const pid = Number(pidStr);
-    const existing = rowsByPid.get(pid);
-    if (!existing) continue;
-    for (const [col, val] of Object.entries(patch)) {
-      if (exportColumns.includes(col)) {
-        existing[col] = val;
-      }
-    }
-  }
-
-  for (const item of changes.create ?? []) {
-    const nextPid = order.length > 0 ? Math.max(...order) + 1 : 0;
-    const pid = item.pid !== undefined ? Number(item.pid) : nextPid;
-    const newRow: Record<string, unknown> = { pid };
-    for (const col of exportColumns) {
-      newRow[col] = item[col] ?? "";
-    }
-    if (!rowsByPid.has(pid)) {
-      order.push(pid);
-    }
-    rowsByPid.set(pid, newRow);
-  }
-
-  const lines: string[] = [exportColumns.map(escapeCsvField).join(",")];
-  for (const pid of order) {
-    const row = rowsByPid.get(pid);
-    if (!row) continue;
-    lines.push(exportColumns.map((col) => escapeCsvField(row[col])).join(","));
-  }
-  return `${lines.join("\r\n")}\r\n`;
 }

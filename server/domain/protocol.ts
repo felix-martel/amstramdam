@@ -122,14 +122,6 @@ export interface CompiledMap {
   readonly levels: ReadonlyArray<CompiledLevel>;
 }
 
-export interface EditorDatasetAsset {
-  readonly dataset: string;
-  readonly bbox: [[number, number], [number, number]];
-  readonly columns: ReadonlyArray<string>;
-  readonly converter: Readonly<Record<string, string>>;
-  readonly points: ReadonlyArray<Record<string, unknown>>;
-}
-
 export const MIN_RUNS = 1;
 export const MAX_RUNS = 50;
 export const MIN_DURATION = 2;

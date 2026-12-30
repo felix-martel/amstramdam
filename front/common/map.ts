@@ -6,7 +6,6 @@ import type { BorderDisplayStyle, Coordinates } from "../types/game";
 export const OPENFREEMAP_PLANET_URL = "https://tiles.openfreemap.org/planet";
 export const OPENFREEMAP_RELIEF_URL =
   "https://tiles.openfreemap.org/natural_earth/ne2sr/{z}/{x}/{y}.png";
-export const OPENFREEMAP_GLYPHS_URL = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
 export const AWS_TERRARIUM_URL =
   "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
 
@@ -184,8 +183,6 @@ function getContourTileUrl(): string {
 }
 
 export interface MonolithStyleOptions {
-  /** Keep false during gameplay so no place names ever appear on the map. */
-  showLabels?: boolean;
   borders?: GeoJSON.Feature | GeoJSON.FeatureCollection | null;
   bordersStyle?: BorderDisplayStyle;
   hideBasemapLayers?: ReadonlyArray<string>;
@@ -201,7 +198,6 @@ export const BORDERS_SOURCE_ID = "ams-borders";
  * cobalt rivers, graphite roads, and crisp borders.
  */
 export function buildMonolithTopoStyle({
-  showLabels = false,
   borders = null,
   bordersStyle = "outline",
   hideBasemapLayers = [],
@@ -595,54 +591,8 @@ export function buildMonolithTopoStyle({
   const filteredLayers =
     hiddenSet.size > 0 ? layers.filter((layer) => !hiddenSet.has(layer.id)) : layers;
 
-  if (showLabels) {
-    filteredLayers.push(
-      {
-        id: "editor_labels_country",
-        type: "symbol",
-        source: "openmaptiles",
-        "source-layer": "place",
-        maxzoom: 7,
-        filter: ["==", ["get", "class"], "country"],
-        layout: {
-          "text-field": ["coalesce", ["get", "name_en"], ["get", "name"]],
-          "text-font": ["Noto Sans Regular"],
-          "text-transform": "uppercase",
-          "text-letter-spacing": 0.12,
-          "text-size": ["interpolate", ["linear"], ["zoom"], 1, 9, 5, 12],
-        },
-        paint: {
-          "text-color": "#141822",
-          "text-halo-color": "#F4F3EF",
-          "text-halo-width": 1.6,
-          "text-opacity": 0.78,
-        },
-      },
-      {
-        id: "editor_labels_place",
-        type: "symbol",
-        source: "openmaptiles",
-        "source-layer": "place",
-        minzoom: 3,
-        filter: ["in", ["get", "class"], ["literal", ["city", "town", "village"]]],
-        layout: {
-          "text-field": ["coalesce", ["get", "name_en"], ["get", "name"]],
-          "text-font": ["Noto Sans Regular"],
-          "text-size": ["interpolate", ["linear"], ["zoom"], 4, 10, 12, 13.5],
-        },
-        paint: {
-          "text-color": "#141822",
-          "text-halo-color": "#F4F3EF",
-          "text-halo-width": 1.6,
-          "text-opacity": 0.88,
-        },
-      },
-    );
-  }
-
   return {
     version: 8,
-    ...(showLabels ? { glyphs: OPENFREEMAP_GLYPHS_URL } : {}),
     sources: {
       openmaptiles: { type: "vector", url: OPENFREEMAP_PLANET_URL },
       ne2_shaded: {

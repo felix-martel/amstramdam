@@ -3,18 +3,16 @@ import * as Effect from "effect/Effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
-import { buildGeometryPreview, exportEditedCsv } from "../domain/datasets";
+import { buildGeometryPreview } from "../domain/datasets";
 import {
   type CompiledMap,
   type DatasetGroup,
-  type EditorDatasetAsset,
   parseGameParams,
 } from "../domain/protocol";
 import { DatasetsBucket } from "./datasetsBucket";
 import GameRoomDO from "./gameRoom";
 import LobbyDO from "./lobby";
 import {
-  constantTimeEqual,
   generateCspNonce,
   injectPageData,
   withSecurityHeaders,
@@ -48,11 +46,8 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
         "/datasets",
         "/borders/*",
         "/points/*",
-        "/dataset/*",
-        "/commit/*",
         "/new",
         "/game/*",
-        "/editor",
         "/ws/*",
       ],
     },
@@ -82,10 +77,6 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
         const isHttps = url.protocol === "https:";
         const nonce = generateCspNonce();
         const assets = env.ASSETS as AssetsFetcher;
-
-        const isDebug = String(env.DEBUG ?? "") === "1" || !isHttps;
-        const editorAccessKey = String(env.EDITOR_ACCESS_KEY ?? "");
-        const editorCommitKey = String(env.EDITOR_COMMIT_KEY ?? "");
 
         const fetchAsset = (assetPath: string) =>
           Effect.promise(() => assets.fetch(new Request(`https://assets.local${assetPath}`)));
@@ -183,9 +174,7 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
 
         // ── Datasets manifest ──
         if (method === "GET" && pathname === "/datasets") {
-          const full = url.searchParams.get("full") === "true";
-          const key = full ? "manifest-full.json" : "manifest.json";
-          const manifest = yield* fetchDatasetJson<unknown>(key);
+          const manifest = yield* fetchDatasetJson<unknown>("manifest.json");
           return secure(HttpServerResponse.jsonUnsafe(manifest ?? []));
         }
 
@@ -251,87 +240,6 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
           }
           const rendered = injectPageData(html, "game-params", pageParams, nonce);
           return secure(HttpServerResponse.html(rendered));
-        }
-
-        // ── Dataset editor routes ──
-        if (method === "GET" && pathname === "/editor") {
-          const canEdit =
-            isDebug || constantTimeEqual(url.searchParams.get("auth"), editorAccessKey);
-          if (!canEdit) {
-            return secure(HttpServerResponse.redirect("/"));
-          }
-          const [html, fullManifest] = yield* Effect.all([
-            fetchAssetHtml("/editor.html"),
-            fetchDatasetJson<unknown>("manifest-full.json"),
-          ]);
-          if (!html) {
-            return secure(HttpServerResponse.text("Frontend build missing", { status: 500 }));
-          }
-          const rendered = injectPageData(
-            html,
-            "editor-data",
-            { datasets: fullManifest ?? [] },
-            nonce,
-          );
-          return secure(HttpServerResponse.html(rendered));
-        }
-
-        if (method === "GET" && pathname.startsWith("/dataset/")) {
-          const canEdit =
-            isDebug || constantTimeEqual(url.searchParams.get("auth"), editorAccessKey);
-          if (!canEdit) {
-            return secure(HttpServerResponse.text("Editor access denied", { status: 403 }));
-          }
-          const mapId = decodeURIComponent(pathname.slice("/dataset/".length));
-          const editorData = yield* fetchDatasetJson<EditorDatasetAsset>(`editor/${mapId}.json`);
-          if (!editorData) {
-            return secure(HttpServerResponse.text(`Unknown dataset: ${mapId}`, { status: 404 }));
-          }
-          return secure(HttpServerResponse.jsonUnsafe(editorData));
-        }
-
-        if (method === "POST" && pathname.startsWith("/commit/")) {
-          const webReq = yield* HttpServerRequest.toWeb(request);
-          let changes: Record<string, unknown>;
-          try {
-            changes = (yield* Effect.promise(() => webReq.json())) as Record<string, unknown>;
-          } catch {
-            return secure(
-              HttpServerResponse.jsonUnsafe({ message: "Invalid JSON payload" }, { status: 400 }),
-            );
-          }
-          const auth = typeof changes.auth === "string" ? changes.auth : null;
-          const canCommit = isDebug || constantTimeEqual(auth, editorCommitKey);
-          if (!canCommit) {
-            return secure(
-              HttpServerResponse.jsonUnsafe({ message: "Invalid access key" }, { status: 403 }),
-            );
-          }
-          const mapId = decodeURIComponent(pathname.slice("/commit/".length));
-          const editorData = yield* fetchDatasetJson<EditorDatasetAsset>(`editor/${mapId}.json`);
-          if (!editorData) {
-            return secure(HttpServerResponse.text(`Unknown dataset: ${mapId}`, { status: 404 }));
-          }
-          const csv = exportEditedCsv(editorData, {
-            create: Array.isArray(changes.create)
-              ? (changes.create as Array<Record<string, unknown>>)
-              : undefined,
-            update:
-              changes.update && typeof changes.update === "object"
-                ? (changes.update as Record<string, Record<string, unknown>>)
-                : undefined,
-          });
-          if (changes.output === "download") {
-            return secure(
-              HttpServerResponse.text(csv, {
-                headers: {
-                  "Content-Type": "text/csv; charset=utf-8",
-                  "Content-Disposition": `attachment; filename="${mapId}_edited.csv"`,
-                },
-              }),
-            );
-          }
-          return secure(HttpServerResponse.jsonUnsafe({ message: "Export ready" }));
         }
 
         // ── Fall through to static assets ──

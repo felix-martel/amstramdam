@@ -16,7 +16,6 @@ import type {
   CompiledPlace,
   DatasetGroup,
   DatasetInfo,
-  EditorDatasetAsset,
 } from "../server/domain/protocol";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -118,7 +117,7 @@ function loadCsvTable(relPath: string): CsvTable {
   const rawText = readFileSync(resolve(ROOT, relPath), "utf-8");
   const records = parseCsvRecords(rawText);
   if (records.length === 0) {
-    const empty: CsvTable = { columns: ["pid"], rows: [] };
+    const empty: CsvTable = { columns: [], rows: [] };
     tableCache.set(relPath, empty);
     return empty;
   }
@@ -130,10 +129,7 @@ function loadCsvTable(relPath: string): CsvTable {
       keepIndices.push({ idx: i, name: header[i] });
     }
   }
-  const hasPid = keepIndices.some((c) => c.name === "pid");
-  const columns = hasPid
-    ? keepIndices.map((c) => c.name)
-    : [...keepIndices.map((c) => c.name), "pid"];
+  const columns = keepIndices.map((c) => c.name);
 
   const rows: Array<Record<string, unknown>> = [];
   for (let r = 1; r < records.length; r += 1) {
@@ -142,9 +138,6 @@ function loadCsvTable(relPath: string): CsvTable {
     const obj: Record<string, unknown> = {};
     for (const { idx, name } of keepIndices) {
       obj[name] = line[idx] ?? "";
-    }
-    if (!hasPid) {
-      obj.pid = r - 1;
     }
     rows.push(obj);
   }
@@ -448,11 +441,7 @@ function isGeoJsonPath(path: string): boolean {
 function compileSourcePlaces(
   sourceParams: Record<string, unknown>,
   levelParams: Record<string, unknown>,
-): {
-  readonly places: Array<CompiledPlace>;
-  readonly rawRows: Array<Record<string, unknown>>;
-  readonly columns: ReadonlyArray<string>;
-} {
+): Array<CompiledPlace> {
   const file = String(sourceParams.file ?? levelParams.file);
   const filters = (sourceParams.filters ?? levelParams.filters ?? []) as ReadonlyArray<FilterSpec>;
   const colPlace = String(sourceParams.col_place ?? levelParams.col_place);
@@ -504,7 +493,7 @@ function compileSourcePlaces(
         haloGeometry,
       });
     }
-    return { places, rawRows: [], columns };
+    return places;
   }
 
   const table = loadCsvTable(file);
@@ -526,7 +515,7 @@ function compileSourcePlaces(
     const group = singleGroup ? 0 : parseIntDefault(row[colGroup], 0);
     places.push({ place, hint, lon, lat, group });
   }
-  return { places, rawRows: filteredRows, columns: table.columns };
+  return places;
 }
 
 function compileLevel(
@@ -535,28 +524,16 @@ function compileLevel(
 ): {
   readonly compiled: CompiledLevel;
   readonly sampleableCount: number;
-  readonly rawRows: Array<Record<string, unknown>>;
-  readonly columns: ReadonlyArray<string>;
 } {
   const sourcesSpec = levelParams.sources as ReadonlyArray<Record<string, unknown>> | null | undefined;
   const places: Array<CompiledPlace> = [];
-  let rawRows: Array<Record<string, unknown>> = [];
-  let columns: ReadonlyArray<string> = [];
 
   if (Array.isArray(sourcesSpec) && sourcesSpec.length > 0) {
     for (const src of sourcesSpec) {
-      const part = compileSourcePlaces(src, levelParams);
-      places.push(...part.places);
-      if (rawRows.length === 0 && part.rawRows.length > 0) {
-        rawRows = part.rawRows;
-        columns = part.columns;
-      }
+      places.push(...compileSourcePlaces(src, levelParams));
     }
   } else {
-    const single = compileSourcePlaces({ file: mapDescr.file }, levelParams);
-    places.push(...single.places);
-    rawRows = single.rawRows;
-    columns = single.columns;
+    places.push(...compileSourcePlaces({ file: mapDescr.file }, levelParams));
   }
 
   const counts = new Map<number, number>();
@@ -697,8 +674,6 @@ function compileLevel(
       ...(rawQuotas ? { geometryQuotas: rawQuotas } : {}),
     },
     sampleableCount,
-    rawRows,
-    columns,
   };
 }
 
@@ -754,7 +729,6 @@ function main(): void {
   const outBase = resolve(ROOT, ".datasets-build");
   rmSync(outBase, { recursive: true, force: true });
   mkdirSync(resolve(outBase, "maps"), { recursive: true });
-  mkdirSync(resolve(outBase, "editor"), { recursive: true });
   mkdirSync(resolve(outBase, "borders"), { recursive: true });
 
   const fileHashes: Record<string, string> = {};
@@ -764,15 +738,10 @@ function main(): void {
   };
 
   const manifestGroups: Array<DatasetGroup> = [];
-  const fullGroups: Array<{ group: string | null; maps: Array<Record<string, unknown>> }> = [];
   let totalMaps = 0;
 
   for (const rawGroup of rawCatalog.datasets) {
-    const expandedMaps: Array<{
-      readonly descr: Record<string, unknown>;
-      readonly compiled: CompiledMap;
-      readonly editor: EditorDatasetAsset;
-    }> = [];
+    const expandedMaps: Array<CompiledMap> = [];
 
     for (const rawEntry of rawGroup.maps) {
       const entry = deepClone(rawEntry);
@@ -830,10 +799,7 @@ function main(): void {
         const merged = resolveDescriptor(preprocess(rawMap), presets);
         const levels = merged.levels as Array<Record<string, unknown>>;
 
-        const validLevelPairs: Array<{
-          readonly params: Record<string, unknown>;
-          readonly built: ReturnType<typeof compileLevel>;
-        }> = [];
+        const validLevels: Array<CompiledLevel> = [];
         const possibleIndices: Array<number> = [];
 
         for (let idx = 0; idx < levels.length; idx += 1) {
@@ -842,85 +808,49 @@ function main(): void {
             possibleIndices.push(idx);
           }
           if (built.sampleableCount >= MIN_MAP_POINTS) {
-            validLevelPairs.push({ params: levels[idx], built });
+            validLevels.push(built.compiled);
           }
         }
 
-        if (validLevelPairs.length === 0) {
+        if (validLevels.length === 0) {
           if (possibleIndices.length > 0) {
-            merged.single_group = true;
             const fallback = {
               ...levels[possibleIndices[0]],
               single_group: true,
               weights: [1],
             };
-            validLevelPairs.push({ params: fallback, built: compileLevel(merged, fallback) });
+            validLevels.push(compileLevel(merged, fallback).compiled);
           } else {
             continue;
           }
         }
 
-        const finalLevels = validLevelPairs.map((p) => p.params);
-        merged.levels = finalLevels;
-        let defaultLevel = Number(merged.default_level ?? 0);
-        if (defaultLevel >= finalLevels.length) {
-          defaultLevel = finalLevels.length - 1;
-        }
-        merged.default_level = defaultLevel;
-
-        const mapId = String(merged.map_id);
-        const mapName = String(merged.name);
-        const defaultBuilt = validLevelPairs[defaultLevel].built;
-        const defaultLevelParams = validLevelPairs[defaultLevel].params;
-
-        const compiled: CompiledMap = {
-          map_id: mapId,
-          name: mapName,
-          default_level: defaultLevel,
-          levels: validLevelPairs.map((p) => p.built.compiled),
-        };
-
-        const editor: EditorDatasetAsset = {
-          dataset: mapName,
-          bbox: defaultBuilt.compiled.bbox,
-          columns: defaultBuilt.columns,
-          converter: {
-            place: String(defaultLevelParams.col_place),
-            hint: String(defaultLevelParams.col_hint),
-            lon: String(defaultLevelParams.col_lon),
-            lat: String(defaultLevelParams.col_lat),
-            group: String(defaultLevelParams.col_group),
-            rank: String(defaultLevelParams.col_rank),
-          },
-          points: defaultBuilt.rawRows,
-        };
-
-        batch.push({ descr: merged, compiled, editor });
+        batch.push({
+          map_id: String(merged.map_id),
+          name: String(merged.name),
+          default_level: Math.min(Number(merged.default_level ?? 0), validLevels.length - 1),
+          levels: validLevels,
+        });
       }
 
-      batch.sort((a, b) => a.compiled.name.localeCompare(b.compiled.name, "en"));
+      batch.sort((a, b) => a.name.localeCompare(b.name, "en"));
       expandedMaps.push(...batch);
     }
 
     const infos: Array<DatasetInfo> = [];
-    const fullItems: Array<Record<string, unknown>> = [];
 
     for (const item of expandedMaps) {
       totalMaps += 1;
       infos.push({
-        map_id: item.compiled.map_id,
-        name: item.compiled.name,
-        default_level: item.compiled.default_level,
-        levels: item.compiled.levels.map((lvl, index) => ({ index, name: lvl.label })),
+        map_id: item.map_id,
+        name: item.name,
+        default_level: item.default_level,
+        levels: item.levels.map((lvl, index) => ({ index, name: lvl.label })),
       });
-      fullItems.push(item.descr);
-
-      writeDatasetFile(`maps/${item.compiled.map_id}.json`, JSON.stringify(item.compiled));
-      writeDatasetFile(`editor/${item.compiled.map_id}.json`, JSON.stringify(item.editor));
+      writeDatasetFile(`maps/${item.map_id}.json`, JSON.stringify(item));
     }
 
     manifestGroups.push({ group: rawGroup.group, maps: infos });
-    fullGroups.push({ group: rawGroup.group, maps: fullItems });
   }
 
   for (const [key, content] of borderAssets.entries()) {
@@ -928,7 +858,6 @@ function main(): void {
   }
 
   writeDatasetFile("manifest.json", JSON.stringify(manifestGroups));
-  writeDatasetFile("manifest-full.json", JSON.stringify(fullGroups));
 
   const sortedKeys = Object.keys(fileHashes).sort();
   const digest = sha256(sortedKeys.map((k) => `${k}:${fileHashes[k]}`).join("\n")).slice(0, 24);

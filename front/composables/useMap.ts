@@ -1,5 +1,5 @@
 import type * as GeoJSON from "geojson";
-import maplibregl, { type GeoJSONSource, type LngLat, type MapOptions } from "maplibre-gl";
+import maplibregl, { type GeoJSONSource, type LngLat } from "maplibre-gl";
 import { onBeforeUnmount } from "vue";
 import { COLORS } from "../common/constants";
 import {
@@ -20,8 +20,6 @@ export interface MapInitOptions {
   bounds?: [[number, number], [number, number]];
   credits?: string;
   maxZoom?: number | ((map: maplibregl.Map) => number);
-  showLabels?: boolean;
-  extraCanvasParams?: Partial<MapOptions>;
   borders?: GeoJSON.Feature | GeoJSON.FeatureCollection | null;
   bordersStyle?: BorderDisplayStyle;
   hideBasemapLayers?: ReadonlyArray<string>;
@@ -35,7 +33,6 @@ export interface MapViewState {
 }
 
 export interface MarkerCreationOptions extends IconOptions {
-  draggable?: boolean;
   zIndex?: number;
 }
 
@@ -92,8 +89,6 @@ export function useMap() {
       bounds = defaultBounds,
       credits = CREDITS,
       maxZoom = 18,
-      showLabels = false,
-      extraCanvasParams = {},
       borders = null,
       bordersStyle = "outline",
       hideBasemapLayers = [],
@@ -103,7 +98,7 @@ export function useMap() {
 
     map = new maplibregl.Map({
       container: target,
-      style: buildMonolithTopoStyle({ showLabels, borders, bordersStyle, hideBasemapLayers }),
+      style: buildMonolithTopoStyle({ borders, bordersStyle, hideBasemapLayers }),
       bounds: toLngLatBounds(bounds),
       fitBoundsOptions: { padding: 12 },
       scrollZoom: allowZoom,
@@ -112,7 +107,6 @@ export function useMap() {
       touchPitch: false,
       pitchWithRotate: false,
       attributionControl: false,
-      ...extraCanvasParams,
     });
 
     if (credits) {
@@ -147,7 +141,7 @@ export function useMap() {
     color: string = COLORS.BASE,
     options: MarkerCreationOptions = {},
   ): maplibregl.Marker {
-    const { draggable = false, zIndex, ...iconOptions } = options;
+    const { zIndex, ...iconOptions } = options;
     const element = createMarkerElement(color, label, iconOptions);
     if (typeof zIndex === "number") {
       element.style.zIndex = String(zIndex);
@@ -155,7 +149,6 @@ export function useMap() {
     const marker = new maplibregl.Marker({
       element,
       anchor: "center",
-      draggable,
     }).setLngLat([coords.lon, coords.lat]);
     return marker;
   }

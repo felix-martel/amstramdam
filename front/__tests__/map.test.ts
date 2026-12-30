@@ -35,20 +35,13 @@ describe("escapeHtml & createMarkerElement", () => {
 });
 
 describe("buildMonolithTopoStyle", () => {
-  it("strips all symbol label layers by default for label-free gameplay", () => {
+  it("has no symbol label layers, so place names never appear during gameplay", () => {
     const style = buildMonolithTopoStyle();
     const symbolLayers = style.layers.filter((layer) => layer.type === "symbol");
     expect(symbolLayers).toHaveLength(0);
     expect(style.glyphs).toBeUndefined();
     expect(style.layers.some((layer) => layer.id === "relief_dem" && layer.type === "hillshade")).toBe(true);
     expect(style.layers.some((layer) => layer.id === "contours_major")).toBe(true);
-  });
-
-  it("adds place label layers and glyphs when showLabels is enabled for the editor", () => {
-    const style = buildMonolithTopoStyle({ showLabels: true });
-    const symbolLayers = style.layers.filter((layer) => layer.type === "symbol");
-    expect(symbolLayers.length).toBeGreaterThan(0);
-    expect(style.glyphs).toContain("openfreemap.org/fonts");
   });
 
   it("supports dashed reference borders and hiding basemap layers on hard modes", () => {

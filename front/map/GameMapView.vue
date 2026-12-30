@@ -653,7 +653,6 @@ onMounted(() => {
     bounds: params.bbox,
     maxZoom: (map) => (isMobile.value ? maxZoom : Math.max(maxZoom, map.getZoom() + 1)),
     credits: isNarrow.value ? CREDITS_SHORT : CREDITS,
-    showLabels: false,
     borders: params.borders,
     bordersStyle: params.borders_style ?? "outline",
     hideBasemapLayers: params.hide_basemap_layers ?? [],
