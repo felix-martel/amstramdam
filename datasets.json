@@ -95,6 +95,158 @@
           ]
         },
         {
+          "map_id": "world_countries",
+          "name": "Pays du monde",
+          "file": "data/shapes/world.countries.geojson",
+          "col_place": "name",
+          "col_hint": "continent",
+          "col_group": "group",
+          "simplify_tolerance": 0.08,
+          "halo_tolerance": 0.25,
+          "default_level": 1,
+          "levels": [
+            {
+              "label": "Facile",
+              "weights": [1],
+              "use_hint": true
+            },
+            {
+              "label": "Normal",
+              "weights": [1, 1],
+              "use_hint": false
+            },
+            {
+              "label": "Difficile",
+              "weights": [1, 1, 0.8],
+              "use_hint": false,
+              "hide_basemap_layers": ["boundary_country"]
+            }
+          ]
+        },
+        {
+          "map_id": "europe_countries",
+          "name": "Pays d'Europe",
+          "file": "data/shapes/world.countries.geojson",
+          "col_place": "name",
+          "col_group": "group",
+          "use_hint": false,
+          "simplify_tolerance": 0.05,
+          "halo_tolerance": 0.16,
+          "bbox": [[71, -11], [34.5, 42]],
+          "filters": [
+            {
+              "column": "continent",
+              "values": ["Europe"]
+            }
+          ],
+          "default_level": 0,
+          "levels": [
+            {
+              "label": "Facile",
+              "weights": [1, 1]
+            },
+            {
+              "label": "Normal",
+              "weights": [1, 1, 1]
+            },
+            {
+              "label": "Difficile",
+              "weights": [1, 1, 1],
+              "hide_basemap_layers": ["boundary_country"]
+            }
+          ]
+        },
+        {
+          "map_id": "world_rivers",
+          "name": "Fleuves du monde",
+          "file": "data/shapes/world.rivers.geojson",
+          "col_place": "name",
+          "col_group": "group",
+          "use_hint": false,
+          "simplify_tolerance": 0.1,
+          "halo_tolerance": 0.25,
+          "default_level": 1,
+          "levels": [
+            {
+              "label": "Facile",
+              "weights": [1]
+            },
+            {
+              "label": "Normal",
+              "weights": [1, 1]
+            },
+            {
+              "label": "Difficile",
+              "weights": [1, 1, 0.6],
+              "hide_basemap_layers": ["waterway_major", "waterway_stream"]
+            }
+          ]
+        },
+        {
+          "map_id": "world_empires",
+          "name": "Empires & royaumes historiques",
+          "file": "data/shapes/world.empires.geojson",
+          "col_place": "name",
+          "col_hint": "hint",
+          "col_group": "group",
+          "simplify_tolerance": 0.18,
+          "halo_tolerance": 0.4,
+          "default_level": 0,
+          "levels": [
+            {
+              "label": "Facile",
+              "weights": [1],
+              "use_hint": true
+            },
+            {
+              "label": "Normal",
+              "weights": [1, 0.8],
+              "use_hint": true,
+              "hide_basemap_layers": ["boundary_country"]
+            },
+            {
+              "label": "Difficile",
+              "weights": [1, 1, 0.8],
+              "use_hint": false,
+              "hide_basemap_layers": ["boundary_country"]
+            }
+          ]
+        },
+        {
+          "map_id": "roman_provinces",
+          "name": "Provinces de l'Empire romain",
+          "file": "data/shapes/roman.provinces.geojson",
+          "col_place": "name",
+          "col_hint": "hint",
+          "col_group": "group",
+          "simplify_tolerance": 0.05,
+          "halo_tolerance": 0.15,
+          "default_level": 0,
+          "levels": [
+            {
+              "label": "Facile",
+              "weights": [1],
+              "use_hint": true,
+              "reference_borders": "self",
+              "hide_basemap_layers": ["boundary_country", "boundary_subnational"]
+            },
+            {
+              "label": "Normal",
+              "weights": [1, 1],
+              "use_hint": false,
+              "reference_borders": "self",
+              "hide_basemap_layers": ["boundary_country", "boundary_subnational"]
+            },
+            {
+              "label": "Difficile",
+              "weights": [1, 1],
+              "use_hint": false,
+              "reference_borders": null,
+              "hide_basemap_layers": ["boundary_country", "boundary_subnational"]
+            }
+          ]
+        },
+        {
           "map_id": "XX",
           "name": "Evénements du XXème siècle",
           "file": "data/historic/XX.csv",
@@ -107,12 +259,162 @@
       "group": "France",
       "maps": [
       {
+        "map_id": "france_departements",
+        "name": "Départements de France",
+        "file": "data/shapes/france.departements.geojson",
+        "col_place": "nom",
+        "col_hint": "code",
+        "single_group": true,
+        "simplify_tolerance": 0.015,
+        "halo_tolerance": 0.045,
+        "default_level": 1,
+        "levels": [
+          {
+            "label": "Facile",
+            "weights": [1],
+            "use_hint": true,
+            "reference_borders": "self"
+          },
+          {
+            "label": "Normal",
+            "weights": [1],
+            "use_hint": false,
+            "reference_borders": "self"
+          },
+          {
+            "label": "Difficile",
+            "weights": [1],
+            "use_hint": false,
+            "reference_borders": null
+          }
+        ]
+      },
+      {
+        "map_id": "france_regions",
+        "name": "Régions de France",
+        "file": "data/shapes/france.regions.geojson",
+        "col_place": "nom",
+        "use_hint": false,
+        "single_group": true,
+        "simplify_tolerance": 0.02,
+        "halo_tolerance": 0.06,
+        "filters": [
+          {
+            "column": "code",
+            "values": ["11", "24", "27", "28", "32", "44", "52", "53", "75", "76", "84", "93", "94"]
+          }
+        ],
+        "default_level": 0,
+        "levels": [
+          {
+            "label": "Facile",
+            "weights": [1],
+            "reference_borders": "self"
+          },
+          {
+            "label": "Difficile",
+            "weights": [1],
+            "reference_borders": null,
+            "hide_basemap_layers": ["boundary_subnational"]
+          }
+        ]
+      },
+      {
+        "map_id": "france_rivers",
+        "name": "Fleuves & rivières de France",
+        "file": "data/shapes/france.rivers.geojson",
+        "col_place": "name",
+        "col_group": "group",
+        "use_hint": false,
+        "simplify_tolerance": 0.015,
+        "halo_tolerance": 0.04,
+        "default_level": 0,
+        "levels": [
+          {
+            "label": "Facile",
+            "weights": [1]
+          },
+          {
+            "label": "Normal",
+            "weights": [1, 0.8]
+          },
+          {
+            "label": "Difficile",
+            "weights": [1, 0.6],
+            "hide_basemap_layers": ["waterway_major", "waterway_stream"]
+          }
+        ]
+      },
+      {
+        "map_id": "france_mix",
+        "name": "Géographie de France (mixte)",
+        "file": "data/places.france.csv",
+        "use_hint": false,
+        "geometry_quotas": { "point": 4, "polygon": 3, "line": 3 },
+        "sources": [
+          {
+            "file": "data/places.france.csv",
+            "col_place": "city",
+            "col_lon": "lng",
+            "col_lat": "lat",
+            "col_group": "group"
+          },
+          {
+            "file": "data/shapes/france.departements.geojson",
+            "col_place": "nom",
+            "single_group": true,
+            "simplify_tolerance": 0.015,
+            "halo_tolerance": 0.045
+          },
+          {
+            "file": "data/shapes/france.rivers.geojson",
+            "col_place": "name",
+            "col_group": "group",
+            "simplify_tolerance": 0.015,
+            "halo_tolerance": 0.04
+          }
+        ],
+        "default_level": 0,
+        "levels": [
+          {
+            "label": "Facile",
+            "weights": [1],
+            "reference_borders": "data/shapes/france.departements.geojson"
+          },
+          {
+            "label": "Difficile",
+            "weights": [1, 1],
+            "reference_borders": null
+          }
+        ]
+      },
+      {
         "map_id": "region_fr",
         "name": "Régions naturelles",
-        "file": "data/france/france.region.csv",
+        "file": "data/shapes/france.regions_naturelles.geojson",
+        "col_place": "name",
+        "col_group": "group",
         "use_hint": false,
-        "harshness": 0.75,
-        "single_group": true
+        "simplify_tolerance": 0.012,
+        "halo_tolerance": 0.035,
+        "default_level": 0,
+        "levels": [
+          {
+            "label": "Facile",
+            "weights": [1],
+            "reference_borders": "self"
+          },
+          {
+            "label": "Normal",
+            "weights": [1, 0.7],
+            "reference_borders": null
+          },
+          {
+            "label": "Difficile",
+            "weights": [1, 1, 0.6],
+            "reference_borders": null
+          }
+        ]
       },
       {
         "map_id": "alps_fr",
@@ -131,24 +433,62 @@
       },
       {
         "map_id": "aoc_fr",
-        "name": "Spécialités françaises",
-        "file": "data/france/food.csv",
-        "use_hint": false,
-        "single_group": true
+        "name": "AOP & spécialités françaises",
+        "file": "data/shapes/france.aop.geojson",
+        "col_place": "name",
+        "col_hint": "hint",
+        "col_group": "group",
+        "simplify_tolerance": 0.015,
+        "halo_tolerance": 0.04,
+        "default_level": 0,
+        "levels": [
+          {
+            "label": "Facile",
+            "weights": [1],
+            "use_hint": true
+          },
+          {
+            "label": "Difficile",
+            "weights": [1, 0.8],
+            "use_hint": false
+          }
+        ]
       },
       {
         "map_id": "cheese_fr",
-        "name": "Fromages de France",
-        "file": "data/france/cheese.csv",
+        "name": "Fromages AOP de France",
+        "file": "data/shapes/france.fromages.geojson",
+        "col_place": "name",
+        "col_group": "group",
         "use_hint": false,
+        "simplify_tolerance": 0.015,
+        "halo_tolerance": 0.04,
         "single_group": true
       },
       {
         "map_id": "wine_fr",
-        "name": "Vins de France",
-        "file": "data/france/wine.csv",
+        "name": "Vignobles & vins AOP de France",
+        "file": "data/shapes/france.vignobles.geojson",
+        "col_place": "name",
+        "col_group": "group",
         "use_hint": false,
-        "single_group": true
+        "simplify_tolerance": 0.012,
+        "halo_tolerance": 0.035,
+        "default_level": 0,
+        "levels": [
+          {
+            "label": "Facile",
+            "weights": [1]
+          },
+          {
+            "label": "Normal",
+            "weights": [1, 0.7]
+          },
+          {
+            "label": "Difficile",
+            "weights": [1, 1, 0.6]
+          }
+        ]
       },
         {
           "map_id": "france_pref",
