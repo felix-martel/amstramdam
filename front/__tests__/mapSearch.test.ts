@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { locale } from "../common/i18n";
 import { highlightMatches, searchMaps } from "../common/mapSearch";
 import type { DatasetGroup } from "../types/game";
 
@@ -15,7 +16,11 @@ const GROUPS = [
   group("Par pays", ["Afrique du Sud", "Allemagne", "Équateur", "Norvège"]),
 ];
 
-const names = (query: string) => searchMaps(GROUPS, query).map((result) => result.map.name);
+const names = (query: string) => searchMaps(GROUPS, query).map((result) => result.name);
+
+beforeEach(() => {
+  locale.value = "fr";
+});
 
 describe("searchMaps", () => {
   it("ignores accents and case, in the query and in the names", () => {
@@ -32,6 +37,21 @@ describe("searchMaps", () => {
   it("lists names that start with the query before the others", () => {
     expect(names("a").slice(0, 2)).toEqual(["Afrique du Sud", "Allemagne"]);
     expect(names("d")[0]).toBe("Départements de France");
+  });
+
+  it("searches and sorts the English names, and keeps hand-ordered groups as they are", () => {
+    locale.value = "en";
+    expect(names("german")).toEqual(["Germany"]);
+    expect(names("")).toEqual([
+      "World cities",
+      "World capitals",
+      "Departments of France",
+      "Paris metro",
+      "Ecuador",
+      "Germany",
+      "Norway",
+      "South Africa",
+    ]);
   });
 });
 

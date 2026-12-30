@@ -23,6 +23,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { localize } from "../../common/i18n";
 import LinearCountdown from "../../components/LinearCountdown.vue";
 import { useGameStore } from "../../stores/game";
 import RunIndicator from "./RunIndicator.vue";
@@ -32,7 +33,7 @@ const store = useGameStore();
 const currentMap = computed(() => store.params?.map ?? "");
 
 const parsedHint = computed<{ main: string; line?: string }>(() => {
-  const place = store.game.currentPlace;
+  const place = localize(store.game.currentPlace, store.game.currentPlaceEn);
   const hint = store.game.currentHint;
 
   if (currentMap.value === "paris_subway") {

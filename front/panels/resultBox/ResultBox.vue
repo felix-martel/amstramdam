@@ -3,7 +3,7 @@
     <div class="individual-results">
       <div id="answer-name" class="title"></div>
       <div class="distance">
-        <span v-if="store.lastRun.inside" class="inside-hit">Dedans !</span>
+        <span v-if="store.lastRun.inside" class="inside-hit">{{ messages.inside }}</span>
         <AnimatedCount
           v-else
           :value="lastRunDistance.distance"
@@ -13,7 +13,7 @@
       </div>
       <div class="deets">
         <div class="score-dist">
-          <template v-if="store.lastRun.inside">Dans la zone</template>
+          <template v-if="store.lastRun.inside">{{ messages.insideArea }}</template>
           <AnimatedCount
             v-else
             :value="lastRunDistance.distance"
@@ -48,6 +48,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { formatDistance } from "../../common/format";
+import { messages } from "../../common/i18n";
 import AnimatedCount from "../../components/AnimatedCount.vue";
 import { useBreakpoints } from "../../composables/useMediaQuery";
 import { useGameStore } from "../../stores/game";

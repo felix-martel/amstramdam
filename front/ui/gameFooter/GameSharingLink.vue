@@ -9,6 +9,7 @@
         :class="{ copied, 'link-collapsed': collapsed }"
         class="sharing-link"
         :href="shareUrl"
+        :data-copied-text="messages.linkCopied"
         @click.prevent="copyUrlToClipboard"
       >
         {{ shareUrl }}
@@ -19,6 +20,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
+import { messages } from "../../common/i18n";
 import FooterCollapsibleSection from "./FooterCollapsibleSection.vue";
 
 const shareUrl = window.location.href;
@@ -30,7 +32,7 @@ let hideTimer: number | undefined;
 let copiedTimer: number | undefined;
 
 const message = computed(() =>
-  collapsed.value ? "Inviter des amis" : "Lien à partager : ",
+  collapsed.value ? messages.value.inviteFriends : messages.value.linkToShare,
 );
 
 function clearTimers(): void {
@@ -113,7 +115,7 @@ a.sharing-link:hover {
 
 a.sharing-link:not(.link-collapsed):after {
   display: block;
-  content: "Lien copié !";
+  content: attr(data-copied-text);
   background-color: black;
   padding: 5px 10px;
   position: absolute;

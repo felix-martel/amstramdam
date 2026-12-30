@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { CHAT_ITEM_TYPES, GAME_STATUS, TRANSITION_TEXT } from "../common/constants";
+import { CHAT_ITEM_TYPES, GAME_STATUS } from "../common/constants";
 import type {
   ChatItem,
   ChatNotificationContent,
@@ -29,6 +29,9 @@ export interface LastRunSummary {
   inside?: boolean;
 }
 
+/** What the countdown between two rounds leads to: a key of the interface messages. */
+export type TransitionMessage = "beforeGameStart" | "beforeNewRun" | "beforeGameEnd";
+
 export interface PlayerParams {
   autozoom: boolean;
   inverted: boolean;
@@ -55,7 +58,7 @@ export const useGameStore = defineStore("game", {
         duration: -1,
         transition: false,
         hint: false,
-        message: "",
+        message: "" as TransitionMessage | "",
       },
       blinking: false,
       blinkTimeout: undefined as number | undefined,
@@ -76,6 +79,7 @@ export const useGameStore = defineStore("game", {
       resultsReceived: false,
       currentRun: 0,
       currentPlace: "",
+      currentPlaceEn: undefined as string | undefined,
       currentHint: "",
       nRuns: 0,
       displayName: "",
@@ -363,7 +367,7 @@ export const useGameStore = defineStore("game", {
       this.ui.state = {
         transition: true,
         hint: false,
-        message: TRANSITION_TEXT.beforeGameStart,
+        message: "beforeGameStart",
         duration: 3,
       };
       this.firstLaunch = false;
@@ -374,6 +378,7 @@ export const useGameStore = defineStore("game", {
       this.game.nRuns = payload.total;
       this.game.currentRun = payload.current + 1;
       this.game.currentPlace = payload.hint;
+      this.game.currentPlaceEn = payload.hint_en;
       this.game.currentHint = "";
       this.ui.state = {
         transition: false,
@@ -385,19 +390,17 @@ export const useGameStore = defineStore("game", {
       this.addNotification({
         type: CHAT_ITEM_TYPES.NOTIF_NEW_HINT,
         hint: payload.hint,
+        hint_en: payload.hint_en,
       });
     },
 
     setCorrection(payload: CorrectionStatusPayload) {
       this.stopRunTimer();
       this.game.done = payload.done;
-      const message = payload.done
-        ? TRANSITION_TEXT.beforeGameEnd
-        : TRANSITION_TEXT.beforeNewRun;
       this.ui.state = {
         transition: true,
         hint: false,
-        message,
+        message: payload.done ? "beforeGameEnd" : "beforeNewRun",
         duration: payload.wait_time,
       };
       this.leaderboard = [...payload.leaderboard];

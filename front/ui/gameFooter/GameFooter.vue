@@ -2,18 +2,23 @@
   <div class="footer" id="game-sharing-link">
     <div class="current-game">
       <i class="fas fa-map"></i>
-      <b>{{ store.game.displayName }}</b>
-      <a class="change-game" @click="openChangePopup" v-if="canEdit">(changer)</a>
+      <b>{{ localizeMapName(store.game.displayName) }}</b>
+      <a class="change-game" @click="openChangePopup" v-if="canEdit">{{
+        messages.changeMap
+      }}</a>
     </div>
     <GameSharingLink />
     <FooterOptions />
+    <LocaleSwitch />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
 import { GAME_STATUS } from "../../common/constants";
+import { localizeMapName, messages } from "../../common/i18n";
 import { useGameStore } from "../../stores/game";
+import LocaleSwitch from "../LocaleSwitch.vue";
 import FooterOptions from "./FooterOptions.vue";
 import GameSharingLink from "./GameSharingLink.vue";
 

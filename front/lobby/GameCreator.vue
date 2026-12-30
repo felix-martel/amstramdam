@@ -2,12 +2,12 @@
   <div class="game-creator">
     <form id="game-creator" :action="action.url" :method="action.method">
       <div class="fieldset">
-        <label for="map-selector">Carte</label>
+        <label for="map-selector">{{ messages.map }}</label>
         <MapSelector :datasets="datasets" v-model="currentMap" />
       </div>
 
       <div class="fieldset diffset" v-if="currentMap?.levels && currentMap.levels.length > 1">
-        <label>Difficulté</label>
+        <label>{{ messages.difficulty }}</label>
         <div class="slidecontainer">
           <button
             v-for="level in currentMap.levels"
@@ -16,7 +16,7 @@
             @click.prevent="difficultyChange(level.index)"
             :class="{ selected: level.index === difficulty }"
           >
-            {{ level.name }}
+            {{ localizeMapName(level.name) }}
           </button>
           <input type="hidden" :value="difficulty" name="difficulty" />
         </div>
@@ -25,16 +25,18 @@
       <div class="fieldset">
         <label
           for="public-checkbox"
-          data-tooltip="La partie apparaîtra dans la liste des parties publiques"
+          :data-tooltip="messages.publicGameTooltip"
         >
-          Partie publique
+          {{ messages.publicGame }}
         </label>
         <input id="public-checkbox" v-model="isPublic" name="public" type="checkbox" />
       </div>
 
       <div class="buttons">
         <div class="left-buttons">
-          <button @click="submit" id="new-game-button" type="submit">C'est parti</button>
+          <button @click="submit" id="new-game-button" type="submit">
+            {{ messages.letsGo }}
+          </button>
           <slot />
         </div>
       </div>
@@ -44,6 +46,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { localizeMapName, messages } from "../common/i18n";
 import type { CreateGameFormValues, DatasetGroup, DatasetInfo } from "../types/game";
 import MapSelector from "./MapSelector.vue";
 

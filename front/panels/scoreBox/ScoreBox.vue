@@ -1,7 +1,7 @@
 <template>
   <div class="box" id="main-info-box">
     <div class="nav">
-      <a href="/">Accueil</a><span></span>
+      <a href="/">{{ messages.home }}</a><span></span>
       <i
         class="fas fa-comments"
         id="chat-toggle-button"
@@ -14,7 +14,9 @@
     <div class="ranking">
       <ScoreBoxRanking />
       <div class="controls">
-        <button v-if="canViewResults" @click="openResultPopup">Résultats</button>
+        <button v-if="canViewResults" @click="openResultPopup">
+          {{ messages.results }}
+        </button>
         <button
           id="launch"
           v-if="!store.game.launched"
@@ -31,6 +33,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { GAME_STATUS } from "../../common/constants";
+import { messages } from "../../common/i18n";
 import { useGameSocket } from "../../composables/useGameSocket";
 import { useGameStore } from "../../stores/game";
 import ScoreBoxRanking from "./ScoreBoxRanking.vue";
@@ -40,7 +43,7 @@ const store = useGameStore();
 const socket = useGameSocket();
 
 const launchButtonLabel = computed(() =>
-  store.firstLaunch ? "Commencer" : "Recommencer",
+  store.firstLaunch ? messages.value.start : messages.value.restart,
 );
 
 const canViewResults = computed(() => store.game.status === GAME_STATUS.FINISHED);

@@ -40,6 +40,8 @@ const DEFAULTS: Record<string, unknown> = {
   ],
   single_group: false,
   use_hint: true,
+  translate_place: null,
+  translate_hint: null,
   tiles: "flat",
   map_borders: false,
   map_borders_file: null,
@@ -158,6 +160,31 @@ function readCodes(relPath: string): Record<string, string> {
     codes[parts[1]] = parts[0];
   }
   return codes;
+}
+
+const translations = JSON.parse(
+  readFileSync(resolve(ROOT, "data/translations.en.json"), "utf-8"),
+) as Record<string, Record<string, string>>;
+
+/**
+ * English names of a place, for maps that name a section of translations.en.json.
+ * A "Place (Hint)" entry wins over "Place", to tell homonyms apart.
+ */
+function translatePlace(
+  place: string,
+  hint: string,
+  levelParams: Record<string, unknown>,
+): Pick<CompiledPlace, "placeEn" | "hintEn"> {
+  const section = (key: string): Record<string, string> => {
+    const name = levelParams[key];
+    if (!name) return {};
+    if (!translations[String(name)]) throw new Error(`Unknown translation section ${String(name)}`);
+    return translations[String(name)];
+  };
+  const places = section("translate_place");
+  const placeEn = places[`${place} (${hint})`] ?? places[place];
+  const hintEn = section("translate_hint")[hint];
+  return { ...(placeEn ? { placeEn } : {}), ...(hintEn ? { hintEn } : {}) };
 }
 
 function deepClone<T>(value: T): T {
@@ -486,6 +513,7 @@ function compileSourcePlaces(
       places.push({
         place,
         hint,
+        ...translatePlace(place, hint, levelParams),
         lon: Math.round(center.lon * 10_000) / 10_000,
         lat: Math.round(center.lat * 10_000) / 10_000,
         group,
@@ -513,7 +541,7 @@ function compileSourcePlaces(
     const place = String(row[colPlace] ?? "").trim();
     const hint = useHint ? String(row[colHint] ?? "").trim() : "";
     const group = singleGroup ? 0 : parseIntDefault(row[colGroup], 0);
-    places.push({ place, hint, lon, lat, group });
+    places.push({ place, hint, ...translatePlace(place, hint, levelParams), lon, lat, group });
   }
   return places;
 }

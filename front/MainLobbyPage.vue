@@ -6,12 +6,12 @@
         <h1 class="blue">
           <span id="title" :class="{ beta: appConfig.is_staging }">am·stram·dam</span>
         </h1>
-        <div><i>Localiser les villes sur la carte, le plus rapidement possible</i></div>
+        <div><i>{{ messages.tagline }}</i></div>
       </div>
 
       <div class="game-panel-container">
         <div class="new-game game-panel">
-          <h2>Créer une partie</h2>
+          <h2>{{ messages.createGame }}</h2>
           <GameCreator
             :datasets="datasets"
             :action="formAction"
@@ -21,7 +21,7 @@
         </div>
         <div class="vsep padded"></div>
         <div class="existing-game game-panel">
-          <h2>Rejoindre une partie</h2>
+          <h2>{{ messages.joinGame }}</h2>
           <GameJoiner :initial-games="games" />
         </div>
       </div>
@@ -38,6 +38,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { fetchJson } from "./common/api";
+import { messages } from "./common/i18n";
 import ModalPopup from "./components/ModalPopup.vue";
 import { useBreakpoints } from "./composables/useMediaQuery";
 import DatasetDisplay from "./lobby/DatasetDisplay.vue";

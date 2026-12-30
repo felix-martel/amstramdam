@@ -57,6 +57,8 @@ export interface Coordinates {
 
 export interface AnswerCoordinates extends Coordinates {
   name: string;
+  /** English name, when it differs from the French one. Same for the other `_en` fields. */
+  name_en?: string;
   geometry?: TargetGeometry;
   haloGeometry?: TargetGeometry;
 }
@@ -110,6 +112,7 @@ export interface ScoreNotification {
 
 export interface PlaceSummary {
   location: string;
+  location_en?: string;
   hint: string;
   lon: number;
   lat: number;
@@ -145,6 +148,7 @@ export interface LaunchStatusPayload {
 
 export interface RunningStatusPayload {
   hint: string;
+  hint_en?: string;
   current: number;
   total: number;
 }
@@ -219,7 +223,7 @@ export interface DatasetGeometryResponse {
 export type ChatNotificationContent =
   | { type: "notif-launch" | "notif-relaunch"; from: string }
   | { type: "notif-winner" | "notif-new-score"; player: string; score: number }
-  | { type: "notif-new-hint"; hint: string };
+  | { type: "notif-new-hint"; hint: string; hint_en?: string };
 
 export type ChatItem =
   | {

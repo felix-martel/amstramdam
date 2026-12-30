@@ -29,11 +29,14 @@
       ]
     },
     "continent": {
+      "translate_place": "cities",
+      "translate_hint": "countries",
       "col_hint": "country_name",
       "label*": ["Normal", "Difficile", "Douloureux"],
       "weights*": [[1.5, 1], [1, 1, 1, 0.1], [1, 1, 1, 0.5]]
     },
     "country": {
+      "translate_place": "cities",
       "levels": [
         {
           "label": "Facile",
@@ -56,6 +59,8 @@
       "maps": [
         {
           "map_id": "world_capitals",
+          "translate_place": "cities",
+          "translate_hint": "countries",
           "name": "Capitales du monde",
           "file": "data/capitals.world.csv",
           "col_lon": "lon",
@@ -65,6 +70,8 @@
         {
           "name": "Villes du monde",
           "map_id": "world",
+          "translate_place": "cities",
+          "translate_hint": "countries",
           "file": "data/places.world.csv",
           "scale": 0,
           "col_hint": "country_name"
@@ -96,6 +103,8 @@
         },
         {
           "map_id": "world_countries",
+          "translate_place": "countries",
+          "translate_hint": "countries",
           "name": "Pays du monde",
           "file": "data/shapes/world.countries.geojson",
           "col_place": "name",
@@ -125,6 +134,7 @@
         },
         {
           "map_id": "europe_countries",
+          "translate_place": "countries",
           "name": "Pays d'Europe",
           "file": "data/shapes/world.countries.geojson",
           "col_place": "name",
@@ -158,6 +168,7 @@
         },
         {
           "map_id": "world_rivers",
+          "translate_place": "rivers",
           "name": "Fleuves du monde",
           "file": "data/shapes/world.rivers.geojson",
           "col_place": "name",
@@ -184,6 +195,8 @@
         },
         {
           "map_id": "world_empires",
+          "translate_place": "empires",
+          "translate_hint": "dates",
           "name": "Empires & royaumes historiques",
           "file": "data/shapes/world.empires.geojson",
           "col_place": "name",
@@ -214,6 +227,7 @@
         },
         {
           "map_id": "roman_provinces",
+          "translate_place": "romanProvinces",
           "name": "Provinces de l'Empire romain",
           "file": "data/shapes/roman.provinces.geojson",
           "col_place": "name",
@@ -248,6 +262,7 @@
         },
         {
           "map_id": "XX",
+          "translate_place": "events",
           "name": "Evénements du XXème siècle",
           "file": "data/historic/XX.csv",
           "use_hint": false,
@@ -578,6 +593,8 @@
     "maps": [
        {
         "map_id": "world_g",
+        "translate_place": "cities",
+        "translate_hint": "countries",
         "name": "Capitales du monde",
         "file": "data/capitals.world.csv",
         "col_lon": "lon",
@@ -587,6 +604,8 @@
       },
       {
         "map_id": "continent_<id>",
+        "translate_place": "cities",
+        "translate_hint": "countries",
         "name": "Capitales d'<name>",
         "file": "data/capitals/*.csv",
         "col_lon": "lon",

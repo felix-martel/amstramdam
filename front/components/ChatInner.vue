@@ -17,7 +17,7 @@
         class="chat-input"
         @keyup.enter.prevent="sendMessage"
         @keyup.esc="emit('close')"
-        placeholder="Envoyez un message"
+        :placeholder="messages.sendMessage"
         v-model="draft"
       ></textarea>
     </div>
@@ -26,6 +26,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
+import { messages } from "../common/i18n";
 import { useGameSocket } from "../composables/useGameSocket";
 import { useGameStore } from "../stores/game";
 import ChatMessage from "./ChatMessage.vue";

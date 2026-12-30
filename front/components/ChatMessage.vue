@@ -20,6 +20,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { CHAT_ITEM_TYPES } from "../common/constants";
+import { localize, messages } from "../common/i18n";
 import { useGameStore } from "../stores/game";
 import type { ChatItem } from "../types/game";
 
@@ -38,18 +39,15 @@ const notification = computed(() => {
   const content = props.item.content;
   switch (content.type) {
     case CHAT_ITEM_TYPES.NOTIF_LAUNCH:
-      return `${store.getPlayerName(content.from)} a lancé la partie`;
+      return messages.value.hasLaunched(store.getPlayerName(content.from));
     case CHAT_ITEM_TYPES.NOTIF_RELAUNCH:
-      return `${store.getPlayerName(content.from)} a relancé la partie`;
+      return messages.value.hasRelaunched(store.getPlayerName(content.from));
     case CHAT_ITEM_TYPES.NOTIF_WINNER:
-      return `${store.getPlayerName(content.player)} a remporté la partie !`;
+      return messages.value.hasWon(store.getPlayerName(content.player));
     case CHAT_ITEM_TYPES.NOTIF_NEW_SCORE:
-      return (
-        `${store.getPlayerName(content.player)} a marqué ${content.score} point` +
-        (content.score > 1 ? "s" : "")
-      );
+      return messages.value.hasScored(store.getPlayerName(content.player), content.score);
     case CHAT_ITEM_TYPES.NOTIF_NEW_HINT:
-      return `À trouver : ${content.hint}`;
+      return messages.value.toFind(localize(content.hint, content.hint_en));
     default:
       return "";
   }

@@ -6,6 +6,7 @@
 <script setup lang="ts">
 import { CountUp } from "countup.js";
 import { computed, onMounted, ref, watch } from "vue";
+import { decimalSeparator } from "../common/format";
 
 const props = withDefaults(
   defineProps<{
@@ -34,11 +35,17 @@ onMounted(() => {
   if (!animableRef.value) return;
   counter = new CountUp(animableRef.value, numericValue(props.value), {
     separator: "",
-    decimal: ",",
+    decimal: decimalSeparator.value,
     decimalPlaces: props.float ? 2 : 0,
     prefix: props.prefix,
   });
   counter.start();
+});
+
+watch(decimalSeparator, (separator) => {
+  if (!counter?.options) return;
+  counter.options.decimal = separator;
+  counter.printValue(numericValue(props.value));
 });
 
 watch(

@@ -1,10 +1,15 @@
+import { computed } from "vue";
+import { locale } from "./i18n";
+
+export const decimalSeparator = computed(() => (locale.value === "en" ? "." : ","));
+
 /**
- * Format a number with French thousands whitespace and decimal comma.
+ * Format a number the French (1 234,56) or English (1,234.56) way.
  */
 export function numberFormatter(n: number | string): string {
-  return String(n)
-    .replace(/(?!^)(?=(?:\d{3})+(?:\.|$))/gm, " ")
-    .replace(".", ",");
+  const [integer, decimals] = String(n).split(".");
+  const grouped = integer.replace(/\B(?=(?:\d{3})+$)/g, locale.value === "en" ? "," : " ");
+  return decimals ? `${grouped}${decimalSeparator.value}${decimals}` : grouped;
 }
 
 export interface FormattedDistance {

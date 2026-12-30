@@ -17,12 +17,6 @@ export const GAME_STATUS = {
   FINISHED: "finished",
 } as const;
 
-export const TRANSITION_TEXT = {
-  beforeNewRun: "Prochaine manche dans ",
-  beforeGameEnd: "Partie finie, palmarès dans ",
-  beforeGameStart: "Début de partie dans ",
-} as const;
-
 export const CHAT_ITEM_TYPES = {
   MESSAGE: "message",
   NOTIFICATION: "notification",

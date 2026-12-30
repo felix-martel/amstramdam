@@ -8,7 +8,7 @@ import {
   normalizeCoordinates,
   type TargetGeometry,
 } from "./geo";
-import type { GuessRecord, MetricSummary } from "./protocol";
+import type { Answer, GuessRecord, MetricSummary } from "./protocol";
 
 export interface ScoringOptions {
   readonly scoreMultiplier: number;
@@ -19,6 +19,7 @@ export interface ScoringOptions {
 
 export interface PlaceTarget {
   readonly place: string;
+  readonly placeEn?: string;
   readonly hint: string;
   readonly lon: number;
   readonly lat: number;
@@ -91,6 +92,17 @@ export function formatScoreMessage(
   return `Distance: ${dist.toFixed(1)}km (+${sd.toFixed(0)} pts)\nTime: ${delta.toFixed(2)}s (+${st.toFixed(0)} pts)\n\nScore: +${score} pts\n`;
 }
 
+export function toAnswer(place: PlaceTarget): Answer {
+  return {
+    name: place.place,
+    ...(place.placeEn ? { name_en: place.placeEn } : {}),
+    lon: place.lon,
+    lat: place.lat,
+    ...(place.geometry ? { geometry: place.geometry } : {}),
+    ...(place.haloGeometry ? { haloGeometry: place.haloGeometry } : {}),
+  };
+}
+
 export const scoreGuess = Effect.fnUntraced(function* (input: {
   readonly player: string;
   readonly guessLon: number;
@@ -140,13 +152,7 @@ export const scoreGuess = Effect.fnUntraced(function* (input: {
     score,
     msg,
     guess: normalized,
-    answer: {
-      name: input.target.place,
-      lon: input.target.lon,
-      lat: input.target.lat,
-      ...(input.target.geometry ? { geometry: input.target.geometry } : {}),
-      ...(input.target.haloGeometry ? { haloGeometry: input.target.haloGeometry } : {}),
-    },
+    answer: toAnswer(input.target),
     st,
     sd,
     ...(inside ? { inside } : {}),

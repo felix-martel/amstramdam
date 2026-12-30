@@ -11,6 +11,7 @@ Multiplayer geography guessing game built with **Effect 4**, **Alchemy (`alchemy
   - `LobbyDO`: singleton Durable Object managing room name allocation and public room discovery.
   - `AppWorker`: HTTP router, per-request CSP nonce & page data injection, static asset serving, and WebSocket upgrade forwarding.
 - **`scripts/build-datasets.ts`**: Build-time compiler transforming `datasets.json` + `data/` into edge-cached static JSON files (`public/datasets/`) and name pools (`server/domain/namePools.ts`).
+- **`data/translations.en.json`**: English map and place names, keyed by the French text. A map uses the sections that its `translate_place` and `translate_hint` name in `datasets.json`; France maps name none and stay in French. Interface texts are in `front/common/i18n.ts`.
 - **`front/`**: Vue 3.5 (`<script setup lang="ts">`) + Pinia + MapLibre GL (`Monolith Topo` style) + native WebSocket client (`front/composables/useGameSocket.ts`).
 - **`migrations/`**: D1 SQLite migrations (`guesses` and `leaderboard_runs` tables).
 

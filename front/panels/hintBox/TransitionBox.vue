@@ -2,14 +2,15 @@
   <div class="box" id="display-timer">
     <RunIndicator :light="true" />
     <span class="timer-text">
-      <span id="timer-legend">{{ store.ui.state.message }}</span>
+      <span id="timer-legend">{{ legend }}&nbsp;</span>
       <span id="run-timer">{{ count }}</span>...
     </span>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { messages } from "../../common/i18n";
 import { useGameStore } from "../../stores/game";
 import RunIndicator from "./RunIndicator.vue";
 
@@ -18,6 +19,10 @@ const props = defineProps<{
 }>();
 
 const store = useGameStore();
+const legend = computed(() => {
+  const key = store.ui.state.message;
+  return key && messages.value[key];
+});
 const count = ref(Math.ceil(props.duration));
 let intervalId: number | undefined;
 

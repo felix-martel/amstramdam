@@ -11,8 +11,8 @@
       aria-controls="map-options"
       :aria-expanded="isOpen"
       :aria-activedescendant="isOpen && results.length > 0 ? `map-option-${activeIndex}` : undefined"
-      :value="isOpen ? query : (modelValue?.name ?? '')"
-      :placeholder="modelValue?.name"
+      :value="isOpen ? query : selectedName"
+      :placeholder="selectedName"
       @focus="open"
       @click="open"
       @input="onInput"
@@ -40,7 +40,7 @@
           @click="choose(result.map)"
         >
           <span>
-            <template v-for="(part, i) in highlightMatches(result.map.name, query)" :key="i">
+            <template v-for="(part, i) in highlightMatches(result.name, query)" :key="i">
               <b v-if="part.isMatch">{{ part.text }}</b>
               <template v-else>{{ part.text }}</template>
             </template>
@@ -48,13 +48,14 @@
           <span v-if="isFiltering" class="option-group">{{ result.group }}</span>
         </li>
       </template>
-      <li v-if="results.length === 0" class="empty">Aucune carte trouvée</li>
+      <li v-if="results.length === 0" class="empty">{{ messages.noMapFound }}</li>
     </ul>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { localizeMapName, messages } from "../common/i18n";
 import { highlightMatches, searchMaps } from "../common/mapSearch";
 import type { DatasetGroup, DatasetInfo } from "../types/game";
 
@@ -74,6 +75,7 @@ const query = ref("");
 const activeIndex = ref(0);
 
 const isFiltering = computed(() => query.value.trim().length > 0);
+const selectedName = computed(() => localizeMapName(props.modelValue?.name ?? ""));
 const results = computed(() => searchMaps(props.datasets, query.value));
 
 watch(

@@ -1,11 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { formatDistance, numberFormatter } from "../common/format";
+import { locale } from "../common/i18n";
+
+beforeEach(() => {
+  locale.value = "fr";
+});
 
 describe("numberFormatter", () => {
   it("formats thousands with space and decimals with comma", () => {
     expect(numberFormatter(1234567)).toBe("1 234 567");
     expect(numberFormatter(1234.56)).toBe("1 234,56");
     expect(numberFormatter(42)).toBe("42");
+  });
+
+  it("formats thousands with comma and decimals with point in English", () => {
+    locale.value = "en";
+    expect(numberFormatter(1234567.891)).toBe("1,234,567.891");
+    expect(numberFormatter(123)).toBe("123");
   });
 });
 

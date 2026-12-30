@@ -24,6 +24,8 @@ export type BoundingBox = Schema.Schema.Type<typeof BoundingBoxSchema>;
 
 export interface Answer {
   readonly name: string;
+  /** English name, when it differs from the French one. */
+  readonly name_en?: string;
   readonly lon: number;
   readonly lat: number;
   readonly geometry?: TargetGeometry;
@@ -87,6 +89,9 @@ export type BorderDisplayStyle = "outline" | "reference";
 export interface CompiledPlace {
   readonly place: string;
   readonly hint: string;
+  /** English place and hint, when they differ from the French ones. */
+  readonly placeEn?: string;
+  readonly hintEn?: string;
   readonly lon: number;
   readonly lat: number;
   readonly group: number;

@@ -8,7 +8,7 @@
     </div>
     <div class="popup-main">
       <template v-if="store.ui.showGameCreator">
-        <h2 class="blue">Changer de partie</h2>
+        <h2 class="blue">{{ messages.changeGame }}</h2>
         <div class="creator-wrapper">
           <GameCreator
             :datasets="datasets"
@@ -16,7 +16,7 @@
             @launch="createNewGame"
           >
             <button type="button" class="cancel-button" @click="store.hideGameCreator()">
-              Annuler
+              {{ messages.cancel }}
             </button>
           </GameCreator>
         </div>
@@ -24,18 +24,18 @@
       <template v-else>
         <h2 class="blue">{{ title }}</h2>
         <h4 class="high-score-notif" id="new-highscore-notif" v-if="store.newHighScore">
-          C'est votre meilleur score !
+          {{ messages.bestScore }}
         </h4>
         <ResultTable :leaderboard="store.leaderboard" />
         <div class="popup-buttons">
-          <button @click="close">Voir la correction</button>
+          <button @click="close">{{ messages.seeAnswers }}</button>
           <button id="relaunch-from-popup" @click="relaunch" class="main-button">
-            Nouvelle partie
+            {{ messages.newGame }}
           </button>
-          <button @click="store.showGameCreator()">Changer de carte</button>
+          <button @click="store.showGameCreator()">{{ messages.pickAnotherMap }}</button>
         </div>
         <div style="margin-top: 15px">
-          <a href="/" class="low-key">Retour à l'accueil</a>
+          <a href="/" class="low-key">{{ messages.backHome }}</a>
         </div>
       </template>
     </div>
@@ -47,6 +47,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { fetchJson, goToHash } from "../../common/api";
 import { GAME_STATUS } from "../../common/constants";
 import { IntCookieHandler } from "../../common/cookies";
+import { messages } from "../../common/i18n";
 import ChatInner from "../../components/ChatInner.vue";
 import ModalPopup from "../../components/ModalPopup.vue";
 import { useGameSocket } from "../../composables/useGameSocket";
@@ -63,7 +64,9 @@ const { isMobile } = useBreakpoints();
 const datasets = ref<DatasetGroup[]>([]);
 
 const title = computed(() =>
-  store.game.status === GAME_STATUS.FINISHED ? "Partie terminée" : "Partie en cours...",
+  store.game.status === GAME_STATUS.FINISHED
+    ? messages.value.gameOver
+    : messages.value.gameRunning,
 );
 
 onMounted(async () => {

@@ -7,7 +7,7 @@
 <script setup lang="ts">
 import type * as GeoJSON from "geojson";
 import type { MapMouseEvent, Marker } from "maplibre-gl";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   createDistanceField,
   extractBufferContour,
@@ -17,6 +17,7 @@ import {
 } from "../common/buffer";
 import { COLORS, GAME_STATUS, MAP_ANIMATION } from "../common/constants";
 import { formatDistance } from "../common/format";
+import { locale, localize, messages } from "../common/i18n";
 import { placeLabels } from "../common/labelPlacement";
 import {
   CREDITS,
@@ -26,7 +27,7 @@ import {
   moveToSameWorld,
 } from "../common/map";
 import { useGameSocket } from "../composables/useGameSocket";
-import { type MapViewState, useMap } from "../composables/useMap";
+import { type MapViewState, type MarkerCreationOptions, useMap } from "../composables/useMap";
 import { useBreakpoints } from "../composables/useMediaQuery";
 import { useGameStore } from "../stores/game";
 import type {
@@ -103,6 +104,7 @@ const lines = new Map<string, OverlayLineEntry>();
 /** Rulers and labelled markers of the current round, laid out together to avoid overlaps. */
 const rulers = new Map<string, Ruler>();
 let roundMarkers: Marker[] = [];
+let answerMarkers: Array<{ marker: Marker; name: string; nameEn?: string }> = [];
 let rulerOverlay: ReturnType<typeof createRulerOverlay> | undefined;
 let answerPoints: Coordinates[] = [];
 let hoveredMarkers: Marker[] = [];
@@ -222,6 +224,25 @@ function layoutRound(): void {
   });
 }
 
+function createAnswerMarker(
+  coords: Coordinates,
+  name: string,
+  nameEn: string | undefined,
+  options: MarkerCreationOptions,
+): Marker {
+  const marker = createMarker(coords, localize(name, nameEn), COLORS.TRUE, options);
+  answerMarkers.push({ marker, name, nameEn });
+  return marker;
+}
+
+watch(locale, () => {
+  for (const { marker, name, nameEn } of answerMarkers) {
+    const label = marker.getElement().querySelector(".icon-label");
+    if (label) label.textContent = localize(name, nameEn);
+  }
+  layoutRound();
+});
+
 function addRoundMarker(marker: Marker): void {
   addMarker(marker);
   roundMarkers.push(marker);
@@ -271,6 +292,7 @@ function clearMap(): void {
   lines.clear();
   rulers.clear();
   roundMarkers = [];
+  answerMarkers = [];
   layoutRound();
   clearOverlay();
   answerPoints = [];
@@ -324,7 +346,7 @@ function addTrueMarker(answer: AnswerCoordinates): void {
     syncOverlay();
   }
 
-  const marker = createMarker(target, answer.name, COLORS.TRUE, { zIndex: 20 });
+  const marker = createAnswerMarker(target, answer.name, answer.name_en, { zIndex: 20 });
   addRoundMarker(marker);
 }
 
@@ -498,7 +520,7 @@ function displayRunSummary(
   runIndex: number,
 ): void {
   const trueCoords: Coordinates = { lat: place.lat, lon: place.lon };
-  const truthMarker = createMarker(trueCoords, place.location, COLORS.TRUE, {
+  const truthMarker = createAnswerMarker(trueCoords, place.location, place.location_en, {
     extraClasses: ["summary-icon", "truth-icon"],
     zIndex: 20,
   });
@@ -520,7 +542,7 @@ function displayRunSummary(
 
   const runCircleIds: string[] = [];
   const runLineEntries: OverlayLineEntry[] = [];
-  const runGuessMarkers: Array<{ coords: Coordinates; label: string; color: string }> = [];
+  const runGuessMarkers: Array<{ coords: Coordinates; isSelf: boolean; color: string }> = [];
 
   const maxDist = records.reduce((m, r) => Math.max(m, r.dist ?? 0), 0);
   const summaryField =
@@ -542,7 +564,7 @@ function displayRunSummary(
 
     runGuessMarkers.push({
       coords: guessCoords,
-      label: isSelf ? "Vous" : "",
+      isSelf,
       color,
     });
 
@@ -600,7 +622,8 @@ function displayRunSummary(
       lines.set(line.id, line);
     }
     for (const item of runGuessMarkers) {
-      const m = createMarker(item.coords, item.label, item.color, { zIndex: 18 });
+      const label = item.isSelf ? messages.value.you : "";
+      const m = createMarker(item.coords, label, item.color, { zIndex: 18 });
       addMarker(m);
       hoveredMarkers.push(m);
     }

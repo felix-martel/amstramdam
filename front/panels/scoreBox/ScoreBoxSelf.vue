@@ -7,7 +7,7 @@
       @keydown.enter="onEnter"
       @focusout="onFocusOut"
     >
-      {{ displayName || "Non connecté" }}
+      {{ displayName || messages.notConnected }}
     </div>
     <div class="total-score"><span id="total-score">{{ store.selfScore }}</span> pts</div>
     <div class="high-score" id="high-score-container" v-if="store.score.high">
@@ -24,6 +24,7 @@
 import { computed } from "vue";
 import { GAME_STATUS } from "../../common/constants";
 import { CookieHandler } from "../../common/cookies";
+import { messages } from "../../common/i18n";
 import { useGameSocket } from "../../composables/useGameSocket";
 import { useGameStore } from "../../stores/game";
 

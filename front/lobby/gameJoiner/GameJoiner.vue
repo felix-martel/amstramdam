@@ -1,7 +1,7 @@
 <template>
   <div>
     <div>
-      <i>Entrez le nom d'une partie existante :</i>
+      <i>{{ messages.enterGameName }}</i>
     </div>
     <input
       v-model="targetGame"
@@ -10,10 +10,10 @@
       id="game-name"
       size="15"
     />
-    <button id="join-game-button" @click="goToGame">Rejoindre</button>
+    <button id="join-game-button" @click="goToGame">{{ messages.join }}</button>
 
     <h4>
-      Parties publiques
+      {{ messages.publicGames }}
       <i class="fas fa-sync-alt refresh-button" @click="retrievePublicGames"></i>
     </h4>
     <GameList :games="games" />
@@ -23,6 +23,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { fetchJson } from "../../common/api";
+import { messages } from "../../common/i18n";
 import type { AvailableGame } from "../../types/game";
 import GameList from "./GameList.vue";
 

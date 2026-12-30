@@ -15,7 +15,7 @@ import {
   InvalidGameActionError,
   type LeaderboardEntry,
 } from "./protocol";
-import { safeMedian, scoreGuess } from "./scoring";
+import { safeMedian, scoreGuess, toAnswer } from "./scoring";
 
 export interface RunState {
   readonly place: CompiledPlace;
@@ -62,8 +62,17 @@ export interface GameRoomState {
   readonly pendingAlarm: RoomAlarmSchedule | null;
 }
 
-export function formatPlaceHint(place: CompiledPlace): string {
-  return place.hint ? `${place.place} (${place.hint})` : place.place;
+export interface PlaceHint {
+  readonly hint: string;
+  /** English version, when it differs from the French one. */
+  readonly hint_en?: string;
+}
+
+export function formatPlaceHint(place: CompiledPlace): PlaceHint {
+  const format = (name: string, hint: string) => (hint ? `${name} (${hint})` : name);
+  const hint = format(place.place, place.hint);
+  const hintEn = format(place.placeEn ?? place.place, place.hintEn ?? place.hint);
+  return hintEn === hint ? { hint } : { hint, hint_en: hintEn };
 }
 
 export function createRoomState(input: {
@@ -287,7 +296,7 @@ export const launchRoom = Effect.fnUntraced(function* (
 export const startCurrentRun = Effect.fnUntraced(function* (
   room: GameRoomState,
   nowMs: number,
-): Effect.fn.Return<{ readonly room: GameRoomState; readonly hint: string }, InvalidGameActionError> {
+): Effect.fn.Return<{ readonly room: GameRoomState; readonly hint: PlaceHint }, InvalidGameActionError> {
   if (room.done) {
     return yield* new InvalidGameActionError({ reason: "Game is already complete" });
   }
@@ -393,6 +402,7 @@ export function getFinalResults(room: GameRoomState) {
     ),
     places: room.runs.map((run) => ({
       location: run.place.place,
+      ...(run.place.placeEn ? { location_en: run.place.placeEn } : {}),
       hint: run.place.hint,
       lon: run.place.lon,
       lat: run.place.lat,
@@ -445,13 +455,7 @@ export function finishCurrentRun(room: GameRoomState): {
 
   return {
     room: nextRoom,
-    answer: {
-      name: current.place.place,
-      lon: current.place.lon,
-      lat: current.place.lat,
-      ...(current.place.geometry ? { geometry: current.place.geometry } : {}),
-      ...(current.place.haloGeometry ? { haloGeometry: current.place.haloGeometry } : {}),
-    },
+    answer: toAnswer(current.place),
     records: runRecords,
     leaderboard: getLeaderboard(nextRoom),
     done,

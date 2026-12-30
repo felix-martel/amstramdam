@@ -4,7 +4,7 @@
     <span class="game-infos">
       <span class="game-info">
         <i class="fas fa-map"></i>
-        <span>{{ game.map }}</span>
+        <span>{{ localizeMapName(game.map) }}</span>
       </span>
       <span class="game-info">
         <i class="fas fa-users"></i>
@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { localizeMapName } from "../../common/i18n";
 import type { AvailableGame } from "../../types/game";
 
 const props = defineProps<{

@@ -207,7 +207,7 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
           payload: {
             status: started.room.status,
             payload: {
-              hint: started.hint,
+              ...started.hint,
               current: started.room.currRunId,
               total: started.room.runs.length,
             },

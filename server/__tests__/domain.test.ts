@@ -26,6 +26,7 @@ import { cleanNickname, isValidNickname } from "../domain/names";
 import {
   type CompiledLevel,
   type CompiledMap,
+  type CompiledPlace,
   parseGameParams,
 } from "../domain/protocol";
 import { distScore, scoreGuess } from "../domain/scoring";
@@ -313,6 +314,45 @@ describe("scoring & game state machine", () => {
 
   it("keeps results on screen longer when more players share them", () => {
     expect([1, 2, 3, 4, 12].map(resultsDurationSeconds)).toEqual([2.5, 4, 4, 7, 7]);
+  });
+
+  it("sends the English name of a place next to the French one, only when they differ", async () => {
+    const map = makeTestMap();
+    const playOnly = async (place: CompiledPlace) => {
+      const level = { ...map.levels[0], places: [place] };
+      const created = createRoomState({
+        name: "Tyras",
+        params: { ...parseGameParams({}), nRuns: 1 },
+        map: { ...map, levels: [level] },
+        nowMs: 0,
+      });
+      const { room, hint } = await Effect.runPromise(startCurrentRun(created, 0));
+      const finished = finishCurrentRun(room);
+      return { hint, answer: finished.answer, summary: terminateRoom(finished.room).full.places[0] };
+    };
+    const at = { lon: 0, lat: 51, group: 0 };
+
+    const london = await playOnly({
+      ...at,
+      place: "Londres",
+      placeEn: "London",
+      hint: "Royaume-Uni",
+      hintEn: "United Kingdom",
+    });
+    expect(london.hint).toEqual({
+      hint: "Londres (Royaume-Uni)",
+      hint_en: "London (United Kingdom)",
+    });
+    expect(london.answer).toMatchObject({ name: "Londres", name_en: "London" });
+    expect(london.summary).toMatchObject({ location: "Londres", location_en: "London" });
+
+    // Either half can be the same in both languages
+    const oslo = await playOnly({ ...at, place: "Oslo", hint: "Norvège", hintEn: "Norway" });
+    expect(oslo.hint).toEqual({ hint: "Oslo (Norvège)", hint_en: "Oslo (Norway)" });
+    expect(oslo.answer).not.toHaveProperty("name_en");
+
+    const paris = await playOnly({ ...at, place: "Paris", hint: "France" });
+    expect(paris.hint).toEqual({ hint: "Paris (France)" });
   });
 
   it("runs a complete multi-player game lifecycle and guards duplicate guesses", async () => {
