@@ -1,7 +1,16 @@
+import { createHash } from "node:crypto";
 import { globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { geodesicDistanceKm } from "../server/domain/geo";
+import {
+  computeGeometryBbox,
+  computeVisualCenter,
+  type GeometryKind,
+  geodesicDistanceKm,
+  simplifyGeometry,
+  type TargetGeometry,
+} from "../server/domain/geo";
 import type {
+  BorderDisplayStyle,
   CompiledLevel,
   CompiledMap,
   CompiledPlace,
@@ -37,6 +46,12 @@ const DEFAULTS: Record<string, unknown> = {
   map_borders_file: null,
   map_borders_filter_key: null,
   map_borders_filter_value: null,
+  reference_borders: null,
+  hide_basemap_layers: [],
+  simplify_tolerance: 0.02,
+  halo_tolerance: 0.05,
+  sources: null,
+  geometry_quotas: null,
 };
 
 interface CsvTable {
@@ -261,7 +276,7 @@ function mergeDescriptor(
 }
 
 function preprocess(descr: Record<string, unknown>): Record<string, unknown> {
-  if (descr.single_group === true) {
+  if (descr.single_group === true && !hasLevels(descr)) {
     descr["weights*"] = [[1]];
     descr["label*"] = ["Normal"];
   }
@@ -318,6 +333,77 @@ function applyFilters(
 }
 
 const bordersCache = new Map<string, Record<string, unknown>>();
+const borderAssets = new Map<string, string>();
+
+function sha256(content: string): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+function registerBorderAsset(geojson: Record<string, unknown> | null): string | null {
+  if (!geojson) return null;
+  const serialized = JSON.stringify(geojson);
+  const hash = sha256(serialized).slice(0, 12);
+  const key = `borders/${hash}.json`;
+  if (!borderAssets.has(key)) {
+    borderAssets.set(key, serialized);
+  }
+  return key;
+}
+
+function isTargetGeometry(geom: unknown): geom is TargetGeometry {
+  if (!geom || typeof geom !== "object") return false;
+  const type = (geom as { type?: unknown }).type;
+  return (
+    type === "Polygon" ||
+    type === "MultiPolygon" ||
+    type === "LineString" ||
+    type === "MultiLineString"
+  );
+}
+
+interface RawGeoJsonFeature {
+  readonly type: "Feature";
+  readonly properties?: Record<string, unknown> | null;
+  readonly geometry?: unknown;
+}
+
+const geojsonCache = new Map<string, ReadonlyArray<RawGeoJsonFeature>>();
+
+function loadGeoJsonFeatures(relPath: string): ReadonlyArray<RawGeoJsonFeature> {
+  const cached = geojsonCache.get(relPath);
+  if (cached) return cached;
+  const parsed = JSON.parse(readFileSync(resolve(ROOT, relPath), "utf-8")) as {
+    features?: ReadonlyArray<RawGeoJsonFeature>;
+  };
+  const features = parsed.features ?? [];
+  geojsonCache.set(relPath, features);
+  return features;
+}
+
+function simplifyGeoJsonForBorders(
+  geojson: Record<string, unknown>,
+  toleranceDeg = 0.02,
+): Record<string, unknown> {
+  if (geojson.type === "Feature") {
+    const geom = (geojson as { geometry?: unknown }).geometry;
+    return {
+      type: "Feature",
+      properties: {},
+      geometry: isTargetGeometry(geom) ? simplifyGeometry(geom, toleranceDeg, 3) : geom,
+    };
+  }
+  if (geojson.type === "FeatureCollection") {
+    const features = ((geojson.features ?? []) as ReadonlyArray<RawGeoJsonFeature>)
+      .filter((f) => isTargetGeometry(f.geometry))
+      .map((f) => ({
+        type: "Feature",
+        properties: {},
+        geometry: simplifyGeometry(f.geometry as TargetGeometry, toleranceDeg, 3),
+      }));
+    return { type: "FeatureCollection", features };
+  }
+  return geojson;
+}
 
 function loadBorders(
   filename: string | null | undefined,
@@ -331,13 +417,13 @@ function loadBorders(
     bordersCache.set(filename, geojson);
   }
   if (!filterKey || filterValue === null || filterValue === undefined) {
-    return geojson;
+    return simplifyGeoJsonForBorders(geojson, 0.02);
   }
   const features = (geojson.features ?? []) as Array<Record<string, unknown>>;
   for (const feature of features) {
     const props = feature.properties as Record<string, unknown> | undefined;
     if (props && props[filterKey] === filterValue) {
-      return feature;
+      return simplifyGeoJsonForBorders(feature, 0.015);
     }
   }
   return null;
@@ -355,26 +441,82 @@ function parseIntDefault(value: unknown, fallback = 0): number {
   return Number.isFinite(parsed) ? Math.trunc(parsed) : fallback;
 }
 
-function compileLevel(
-  mapDescr: Record<string, unknown>,
-  levelParams: Record<string, unknown>,
-): { readonly compiled: CompiledLevel; readonly sampleableCount: number; readonly rawRows: Array<Record<string, unknown>>; readonly columns: ReadonlyArray<string> } {
-  const table = loadCsvTable(String(mapDescr.file));
-  const filters = (levelParams.filters ?? []) as ReadonlyArray<FilterSpec>;
-  const filteredRows = applyFilters(table.rows, table.columns, filters);
+function isGeoJsonPath(path: string): boolean {
+  return path.endsWith(".geojson") || path.endsWith(".json");
+}
 
-  const colPlace = String(levelParams.col_place);
-  const colHint = String(levelParams.col_hint);
-  const colLon = String(levelParams.col_lon);
-  const colLat = String(levelParams.col_lat);
-  const colGroup = String(levelParams.col_group);
+function compileSourcePlaces(
+  sourceParams: Record<string, unknown>,
+  levelParams: Record<string, unknown>,
+): {
+  readonly places: Array<CompiledPlace>;
+  readonly rawRows: Array<Record<string, unknown>>;
+  readonly columns: ReadonlyArray<string>;
+} {
+  const file = String(sourceParams.file ?? levelParams.file);
+  const filters = (sourceParams.filters ?? levelParams.filters ?? []) as ReadonlyArray<FilterSpec>;
+  const colPlace = String(sourceParams.col_place ?? levelParams.col_place);
+  const colHint = String(sourceParams.col_hint ?? levelParams.col_hint);
+  const colGroup = String(sourceParams.col_group ?? levelParams.col_group);
+  const useHintFlag = Boolean(sourceParams.use_hint ?? levelParams.use_hint);
+  const singleGroupFlag = Boolean(sourceParams.single_group ?? levelParams.single_group);
+
+  if (isGeoJsonPath(file)) {
+    const rawFeatures = loadGeoJsonFeatures(file);
+    const propKeys = new Set<string>();
+    for (const f of rawFeatures) {
+      if (f.properties) {
+        for (const k of Object.keys(f.properties)) propKeys.add(k);
+      }
+    }
+    const columns = [...propKeys];
+    const rows = rawFeatures.map((f, idx) => ({
+      ...(f.properties ?? {}),
+      __featureIdx: idx,
+    }));
+    const filtered = applyFilters(rows, columns, filters);
+
+    const simplifyTol = Number(sourceParams.simplify_tolerance ?? levelParams.simplify_tolerance ?? 0.02);
+    const haloTol = Number(
+      sourceParams.halo_tolerance ?? levelParams.halo_tolerance ?? Math.max(simplifyTol * 2.5, 0.04),
+    );
+    const useHint = useHintFlag && propKeys.has(colHint);
+    const singleGroup = singleGroupFlag || !propKeys.has(colGroup);
+
+    const places: Array<CompiledPlace> = [];
+    for (const row of filtered) {
+      const f = rawFeatures[Number(row.__featureIdx)];
+      if (!f || !isTargetGeometry(f.geometry)) continue;
+      const place = String(row[colPlace] ?? "").trim();
+      if (!place) continue;
+      const hint = useHint ? String(row[colHint] ?? "").trim() : "";
+      const group = singleGroup ? 0 : parseIntDefault(row[colGroup], 0);
+      const geometry = simplifyGeometry(f.geometry, simplifyTol, 4);
+      const haloGeometry = simplifyGeometry(f.geometry, haloTol, 3, 0.01);
+      const center = computeVisualCenter(geometry);
+      places.push({
+        place,
+        hint,
+        lon: Math.round(center.lon * 10_000) / 10_000,
+        lat: Math.round(center.lat * 10_000) / 10_000,
+        group,
+        geometry,
+        haloGeometry,
+      });
+    }
+    return { places, rawRows: [], columns };
+  }
+
+  const table = loadCsvTable(file);
+  const filteredRows = applyFilters(table.rows, table.columns, filters);
+  const colLon = String(sourceParams.col_lon ?? levelParams.col_lon);
+  const colLat = String(sourceParams.col_lat ?? levelParams.col_lat);
   const colSet = new Set(table.columns);
 
-  const useHint = Boolean(levelParams.use_hint) && colSet.has(colHint);
-  const singleGroup = Boolean(levelParams.single_group) || !colSet.has(colGroup);
+  const useHint = useHintFlag && colSet.has(colHint);
+  const singleGroup = singleGroupFlag || !colSet.has(colGroup);
 
   const places: Array<CompiledPlace> = [];
-  const counts = new Map<number, number>();
   for (const row of filteredRows) {
     const lon = parseFloatStrict(row[colLon]);
     const lat = parseFloatStrict(row[colLat]);
@@ -383,7 +525,43 @@ function compileLevel(
     const hint = useHint ? String(row[colHint] ?? "").trim() : "";
     const group = singleGroup ? 0 : parseIntDefault(row[colGroup], 0);
     places.push({ place, hint, lon, lat, group });
-    counts.set(group, (counts.get(group) ?? 0) + 1);
+  }
+  return { places, rawRows: filteredRows, columns: table.columns };
+}
+
+function compileLevel(
+  mapDescr: Record<string, unknown>,
+  levelParams: Record<string, unknown>,
+): {
+  readonly compiled: CompiledLevel;
+  readonly sampleableCount: number;
+  readonly rawRows: Array<Record<string, unknown>>;
+  readonly columns: ReadonlyArray<string>;
+} {
+  const sourcesSpec = levelParams.sources as ReadonlyArray<Record<string, unknown>> | null | undefined;
+  const places: Array<CompiledPlace> = [];
+  let rawRows: Array<Record<string, unknown>> = [];
+  let columns: ReadonlyArray<string> = [];
+
+  if (Array.isArray(sourcesSpec) && sourcesSpec.length > 0) {
+    for (const src of sourcesSpec) {
+      const part = compileSourcePlaces(src, levelParams);
+      places.push(...part.places);
+      if (rawRows.length === 0 && part.rawRows.length > 0) {
+        rawRows = part.rawRows;
+        columns = part.columns;
+      }
+    }
+  } else {
+    const single = compileSourcePlaces({ file: mapDescr.file }, levelParams);
+    places.push(...single.places);
+    rawRows = single.rawRows;
+    columns = single.columns;
+  }
+
+  const counts = new Map<number, number>();
+  for (const p of places) {
+    counts.set(p.group, (counts.get(p.group) ?? 0) + 1);
   }
 
   const minGroup = Number(levelParams.min_group ?? 0);
@@ -420,16 +598,35 @@ function compileLevel(
     [0, 0],
     [0, 0],
   ];
-  if (places.length > 0) {
+  if (
+    Array.isArray(levelParams.bbox) &&
+    levelParams.bbox.length === 2 &&
+    Array.isArray(levelParams.bbox[0]) &&
+    Array.isArray(levelParams.bbox[1])
+  ) {
+    bbox = [
+      [Number(levelParams.bbox[0][0]), Number(levelParams.bbox[0][1])],
+      [Number(levelParams.bbox[1][0]), Number(levelParams.bbox[1][1])],
+    ];
+  } else if (places.length > 0) {
     let minLat = Infinity;
     let maxLat = -Infinity;
     let minLon = Infinity;
     let maxLon = -Infinity;
+    const extend = (lat: number, lon: number): void => {
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+    };
     for (const p of places) {
-      if (p.lat < minLat) minLat = p.lat;
-      if (p.lat > maxLat) maxLat = p.lat;
-      if (p.lon < minLon) minLon = p.lon;
-      if (p.lon > maxLon) maxLon = p.lon;
+      if (p.geometry) {
+        const [[gMaxLat, gMinLon], [gMinLat, gMaxLon]] = computeGeometryBbox(p.geometry);
+        extend(gMaxLat, gMinLon);
+        extend(gMinLat, gMaxLon);
+      } else {
+        extend(p.lat, p.lon);
+      }
     }
     bbox = [
       [maxLat, minLon],
@@ -444,13 +641,42 @@ function compileLevel(
   const harshness = Number(levelParams.harshness ?? 0.7);
   const distance = charDist ** harshness;
 
-  const borders = levelParams.map_borders
-    ? loadBorders(
-        levelParams.map_borders_file as string | null,
-        levelParams.map_borders_filter_key as string | null,
-        levelParams.map_borders_filter_value as string | null,
-      )
-    : null;
+  let borderGeoJson: Record<string, unknown> | null = null;
+  let bordersStyle: BorderDisplayStyle = "outline";
+  const refBorders = levelParams.reference_borders as string | null | undefined;
+
+  if (refBorders === "self") {
+    const geomFeatures = places
+      .filter((p) => p.geometry)
+      .map((p) => ({
+        type: "Feature",
+        properties: {},
+        geometry: p.haloGeometry ?? p.geometry,
+      }));
+    if (geomFeatures.length > 0) {
+      borderGeoJson = { type: "FeatureCollection", features: geomFeatures };
+      bordersStyle = "reference";
+    }
+  } else if (typeof refBorders === "string" && refBorders.length > 0) {
+    borderGeoJson = loadBorders(refBorders, null, null);
+    bordersStyle = "reference";
+  } else if (levelParams.map_borders) {
+    borderGeoJson = loadBorders(
+      levelParams.map_borders_file as string | null,
+      levelParams.map_borders_filter_key as string | null,
+      levelParams.map_borders_filter_value as string | null,
+    );
+    bordersStyle = "outline";
+  }
+
+  const bordersKey = registerBorderAsset(borderGeoJson);
+  const hideBasemapLayers = Array.isArray(levelParams.hide_basemap_layers)
+    ? (levelParams.hide_basemap_layers as ReadonlyArray<string>)
+    : [];
+  const rawQuotas = levelParams.geometry_quotas as
+    | Partial<Record<GeometryKind, number>>
+    | null
+    | undefined;
 
   return {
     compiled: {
@@ -464,11 +690,15 @@ function compileLevel(
       charDist,
       distance,
       tiles: String(levelParams.tiles ?? "flat"),
-      borders,
+      borders: null,
+      bordersKey,
+      bordersStyle,
+      ...(hideBasemapLayers.length > 0 ? { hideBasemapLayers } : {}),
+      ...(rawQuotas ? { geometryQuotas: rawQuotas } : {}),
     },
     sampleableCount,
-    rawRows: filteredRows,
-    columns: table.columns,
+    rawRows,
+    columns,
   };
 }
 
@@ -519,10 +749,19 @@ function main(): void {
   }
   presets.default = mergeDescriptor(presets.default, DEFAULTS);
 
-  const outBase = resolve(ROOT, "public/datasets");
+  // Output compiled datasets outside public/ so they live in R2, never in Worker assets.
+  rmSync(resolve(ROOT, "public/datasets"), { recursive: true, force: true });
+  const outBase = resolve(ROOT, ".datasets-build");
   rmSync(outBase, { recursive: true, force: true });
   mkdirSync(resolve(outBase, "maps"), { recursive: true });
   mkdirSync(resolve(outBase, "editor"), { recursive: true });
+  mkdirSync(resolve(outBase, "borders"), { recursive: true });
+
+  const fileHashes: Record<string, string> = {};
+  const writeDatasetFile = (key: string, content: string): void => {
+    writeFileSync(resolve(outBase, key), content, "utf-8");
+    fileHashes[key] = sha256(content).slice(0, 16);
+  };
 
   const manifestGroups: Array<DatasetGroup> = [];
   const fullGroups: Array<{ group: string | null; maps: Array<Record<string, unknown>> }> = [];
@@ -676,27 +915,33 @@ function main(): void {
       });
       fullItems.push(item.descr);
 
-      writeFileSync(
-        resolve(outBase, "maps", `${item.compiled.map_id}.json`),
-        JSON.stringify(item.compiled),
-        "utf-8",
-      );
-      writeFileSync(
-        resolve(outBase, "editor", `${item.compiled.map_id}.json`),
-        JSON.stringify(item.editor),
-        "utf-8",
-      );
+      writeDatasetFile(`maps/${item.compiled.map_id}.json`, JSON.stringify(item.compiled));
+      writeDatasetFile(`editor/${item.compiled.map_id}.json`, JSON.stringify(item.editor));
     }
 
     manifestGroups.push({ group: rawGroup.group, maps: infos });
     fullGroups.push({ group: rawGroup.group, maps: fullItems });
   }
 
-  writeFileSync(resolve(outBase, "manifest.json"), JSON.stringify(manifestGroups), "utf-8");
-  writeFileSync(resolve(outBase, "manifest-full.json"), JSON.stringify(fullGroups), "utf-8");
+  for (const [key, content] of borderAssets.entries()) {
+    writeDatasetFile(key, content);
+  }
+
+  writeDatasetFile("manifest.json", JSON.stringify(manifestGroups));
+  writeDatasetFile("manifest-full.json", JSON.stringify(fullGroups));
+
+  const sortedKeys = Object.keys(fileHashes).sort();
+  const digest = sha256(sortedKeys.map((k) => `${k}:${fileHashes[k]}`).join("\n")).slice(0, 24);
+  writeFileSync(
+    resolve(outBase, "_sync-manifest.json"),
+    JSON.stringify({ digest, files: fileHashes }),
+    "utf-8",
+  );
   buildNamePools();
 
-  console.log(`Built ${totalMaps} compiled datasets into public/datasets/`);
+  console.log(
+    `Built ${totalMaps} compiled datasets + ${borderAssets.size} border files into .datasets-build/ (digest ${digest})`,
+  );
 }
 
 main();

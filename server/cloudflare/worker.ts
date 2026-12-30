@@ -10,6 +10,7 @@ import {
   type EditorDatasetAsset,
   parseGameParams,
 } from "../domain/protocol";
+import { DatasetsBucket } from "./datasetsBucket";
 import GameRoomDO from "./gameRoom";
 import LobbyDO from "./lobby";
 import {
@@ -45,6 +46,7 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
         "/health",
         "/games",
         "/datasets",
+        "/borders/*",
         "/points/*",
         "/dataset/*",
         "/commit/*",
@@ -59,6 +61,7 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
     const env = yield* Cloudflare.WorkerEnvironment;
     const lobbyNs = yield* LobbyDO;
     const roomsNs = yield* GameRoomDO;
+    const datasets = yield* Cloudflare.R2.ReadBucket(DatasetsBucket);
 
     return {
       fetch: Effect.gen(function* () {
@@ -87,11 +90,11 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
         const fetchAsset = (assetPath: string) =>
           Effect.promise(() => assets.fetch(new Request(`https://assets.local${assetPath}`)));
 
-        const fetchAssetJson = <T>(assetPath: string) =>
+        const fetchDatasetJson = <T>(key: string) =>
           Effect.gen(function* () {
-            const res = yield* fetchAsset(assetPath);
-            if (!res.ok) return null;
-            return yield* Effect.promise(() => res.json() as Promise<T>);
+            const obj = yield* datasets.get(key).pipe(Effect.catch(() => Effect.succeed(null)));
+            if (!obj) return null;
+            return yield* obj.json<T>().pipe(Effect.catch(() => Effect.succeed(null)));
           });
 
         const fetchAssetHtml = (assetPath: string) =>
@@ -114,6 +117,29 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
           );
         }
 
+        // ── Cached GeoJSON borders from R2 ──
+        if (method === "GET" && pathname.startsWith("/borders/")) {
+          const fileName = decodeURIComponent(pathname.slice("/borders/".length));
+          if (!fileName || fileName.includes("/") || fileName.includes("..")) {
+            return secure(HttpServerResponse.text("Invalid border key", { status: 400 }));
+          }
+          const obj = yield* datasets
+            .get(`borders/${fileName}`)
+            .pipe(Effect.catch(() => Effect.succeed(null)));
+          if (!obj) {
+            return secure(HttpServerResponse.text("Border not found", { status: 404 }));
+          }
+          const body = yield* obj.text().pipe(Effect.catch(() => Effect.succeed("")));
+          return secure(
+            HttpServerResponse.text(body, {
+              headers: {
+                "Content-Type": "application/json; charset=utf-8",
+                "Cache-Control": "public, max-age=86400, immutable",
+              },
+            }),
+          );
+        }
+
         // ── WebSocket upgrade to GameRoomDO ──
         if (method === "GET" && pathname.startsWith("/ws/game/")) {
           const roomName = decodeURIComponent(pathname.slice("/ws/game/".length));
@@ -125,9 +151,9 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
 
         // ── Lobby HTML ──
         if (method === "GET" && pathname === "/") {
-          const [html, datasets, games] = yield* Effect.all([
+          const [html, datasetsList, games] = yield* Effect.all([
             fetchAssetHtml("/index.html"),
-            fetchAssetJson<Array<DatasetGroup>>("/datasets/manifest.json"),
+            fetchDatasetJson<Array<DatasetGroup>>("manifest.json"),
             lobbyNs.getByName("global").listPublicGames(),
           ]);
           if (!html) {
@@ -137,7 +163,7 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
             html,
             "lobby-data",
             {
-              datasets: datasets ?? [],
+              datasets: datasetsList ?? [],
               games,
               appConfig: {
                 is_staging: String(env.IS_STAGING ?? "") === "1",
@@ -158,17 +184,15 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
         // ── Datasets manifest ──
         if (method === "GET" && pathname === "/datasets") {
           const full = url.searchParams.get("full") === "true";
-          const assetPath = full ? "/datasets/manifest-full.json" : "/datasets/manifest.json";
-          const manifest = yield* fetchAssetJson<unknown>(assetPath);
+          const key = full ? "manifest-full.json" : "manifest.json";
+          const manifest = yield* fetchDatasetJson<unknown>(key);
           return secure(HttpServerResponse.jsonUnsafe(manifest ?? []));
         }
 
         // ── Dataset geometry preview ──
         if (method === "GET" && pathname.startsWith("/points/")) {
           const mapId = decodeURIComponent(pathname.slice("/points/".length));
-          const compiled = yield* fetchAssetJson<CompiledMap>(
-            `/datasets/maps/${encodeURIComponent(mapId)}.json`,
-          );
+          const compiled = yield* fetchDatasetJson<CompiledMap>(`maps/${mapId}.json`);
           if (!compiled) {
             return secure(HttpServerResponse.text(`Unknown dataset: ${mapId}`, { status: 404 }));
           }
@@ -190,21 +214,23 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
           }
 
           const params = parseGameParams(rawParams);
-          const compiled = yield* fetchAssetJson<CompiledMap>(
-            `/datasets/maps/${encodeURIComponent(params.datasetName)}.json`,
-          );
-          if (!compiled) {
+          const exists = yield* datasets
+            .head(`maps/${params.datasetName}.json`)
+            .pipe(Effect.catch(() => Effect.succeed(null)));
+          if (!exists) {
             return secure(HttpServerResponse.redirect("/"));
           }
 
           const lobby = lobbyNs.getByName("global");
           const roomName = yield* lobby.allocateName({ isPublic: params.isPublic });
-          yield* roomsNs.getByName(roomName).initRoom({
+          const created = yield* roomsNs.getByName(roomName).initRoom({
             name: roomName,
             params,
-            map: compiled,
             nowMs: Date.now(),
           });
+          if (!created) {
+            return secure(HttpServerResponse.redirect("/"));
+          }
 
           return secure(HttpServerResponse.redirect(`/game/${encodeURIComponent(roomName)}`));
         }
@@ -236,7 +262,7 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
           }
           const [html, fullManifest] = yield* Effect.all([
             fetchAssetHtml("/editor.html"),
-            fetchAssetJson<unknown>("/datasets/manifest-full.json"),
+            fetchDatasetJson<unknown>("manifest-full.json"),
           ]);
           if (!html) {
             return secure(HttpServerResponse.text("Frontend build missing", { status: 500 }));
@@ -257,9 +283,7 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
             return secure(HttpServerResponse.text("Editor access denied", { status: 403 }));
           }
           const mapId = decodeURIComponent(pathname.slice("/dataset/".length));
-          const editorData = yield* fetchAssetJson<EditorDatasetAsset>(
-            `/datasets/editor/${encodeURIComponent(mapId)}.json`,
-          );
+          const editorData = yield* fetchDatasetJson<EditorDatasetAsset>(`editor/${mapId}.json`);
           if (!editorData) {
             return secure(HttpServerResponse.text(`Unknown dataset: ${mapId}`, { status: 404 }));
           }
@@ -284,9 +308,7 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
             );
           }
           const mapId = decodeURIComponent(pathname.slice("/commit/".length));
-          const editorData = yield* fetchAssetJson<EditorDatasetAsset>(
-            `/datasets/editor/${encodeURIComponent(mapId)}.json`,
-          );
+          const editorData = yield* fetchDatasetJson<EditorDatasetAsset>(`editor/${mapId}.json`);
           if (!editorData) {
             return secure(HttpServerResponse.text(`Unknown dataset: ${mapId}`, { status: 404 }));
           }
@@ -318,5 +340,5 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
         return HttpServerResponse.fromWeb(assetResponse);
       }).pipe(Effect.orDie),
     };
-  }),
+  }).pipe(Effect.provide(Cloudflare.R2.ReadBucketBinding)),
 ) {}

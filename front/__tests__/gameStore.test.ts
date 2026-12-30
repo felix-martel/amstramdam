@@ -73,7 +73,6 @@ describe("useGameStore", () => {
       difficulty: 0,
       tiles: "flat",
       allow_zoom: false,
-      precision_mode: false,
       duration: 10,
       borders: null,
     });

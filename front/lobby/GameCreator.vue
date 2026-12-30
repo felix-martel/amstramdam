@@ -59,18 +59,6 @@
             max="30"
           />
         </div>
-        <div class="fieldset">
-          <label for="precision_mode">
-            Mode Précision
-            <HelpTooltip :content="precisionTooltip" position="top right" />
-          </label>
-          <input
-            type="checkbox"
-            name="precision_mode"
-            id="precision_mode"
-            v-model="precisionMode"
-          />
-        </div>
       </CollapsibleDiv>
 
       <div class="buttons">
@@ -89,7 +77,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import CollapsibleDiv from "../components/CollapsibleDiv.vue";
-import HelpTooltip from "../components/HelpTooltip.vue";
 import type { CreateGameFormValues, DatasetGroup, DatasetInfo } from "../types/game";
 import MapSelector from "./MapSelector.vue";
 
@@ -122,10 +109,6 @@ const waitDuration = ref(7);
 const allowZoom = ref(true);
 const isPublic = ref(true);
 const showOptions = ref(false);
-const precisionMode = ref(false);
-
-const precisionTooltip =
-  "En mode Précision, le temps n'est pas pris en compte dans le calcul du score";
 
 const currentMap = computed<DatasetInfo | null>({
   get: () => selectedMap.value,
@@ -146,7 +129,6 @@ const gameParams = computed<CreateGameFormValues>(() => ({
   wait_time: waitDuration.value,
   zoom: allowZoom.value,
   public: isPublic.value,
-  precision_mode: precisionMode.value,
 }));
 
 function difficultyChange(value: number): void {

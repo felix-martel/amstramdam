@@ -2,6 +2,8 @@ import { Effect } from "effect";
 import { selectLevel, samplePlaces } from "./datasets";
 import { cleanNickname, generateRandomIdentifier, isValidNickname, pickRandom } from "./names";
 import {
+  type Answer,
+  type BorderDisplayStyle,
   type ClientGamePageParams,
   type CompiledMap,
   type CompiledPlace,
@@ -43,6 +45,9 @@ export interface GameRoomState {
   readonly tiles: string;
   readonly bbox: [[number, number], [number, number]];
   readonly borders: Record<string, unknown> | null;
+  readonly bordersKey: string | null;
+  readonly bordersStyle: BorderDisplayStyle;
+  readonly hideBasemapLayers: ReadonlyArray<string>;
   readonly players: Array<string>;
   readonly nicknames: Record<string, string>;
   readonly runs: Array<RunState>;
@@ -103,6 +108,9 @@ export function createRoomState(input: {
     tiles: level.tiles,
     bbox: level.bbox,
     borders: level.borders,
+    bordersKey: level.bordersKey ?? null,
+    bordersStyle: level.bordersStyle ?? "outline",
+    hideBasemapLayers: level.hideBasemapLayers ?? [],
     players: preservedPlayers,
     nicknames: preservedNicknames,
     runs: sampled.map((place) => ({
@@ -135,9 +143,11 @@ export function getClientPageParams(
     difficulty: room.params.level,
     tiles: room.tiles,
     allow_zoom: room.settings.allowZoom,
-    precision_mode: room.params.precisionMode,
     duration: room.params.runDuration,
     borders: room.borders,
+    borders_url: room.bordersKey ? `/${room.bordersKey}` : null,
+    borders_style: room.bordersStyle,
+    hide_basemap_layers: room.hideBasemapLayers,
   };
 }
 
@@ -332,7 +342,6 @@ export const submitGuess = Effect.fnUntraced(function* (input: {
       scoreMultiplier: room.settings.scoreMultiplier,
       distParam: room.distParam,
       timeParam: room.settings.maxDurationForTimeBonus,
-      precisionMode: room.params.precisionMode,
       nonLinear: room.settings.addNonLinearBonus,
     },
   });
@@ -376,20 +385,27 @@ export function getLeaderboard(room: GameRoomState): Array<LeaderboardEntry> {
 export function getFinalResults(room: GameRoomState) {
   return {
     records: room.records.map((runRecs) =>
-      runRecs.map((rec) => ({ guess: rec.guess, player: rec.player })),
+      runRecs.map((rec) => ({
+        guess: rec.guess,
+        player: rec.player,
+        dist: rec.dist,
+        ...(rec.inside ? { inside: rec.inside } : {}),
+      })),
     ),
     places: room.runs.map((run) => ({
       location: run.place.place,
       hint: run.place.hint,
       lon: run.place.lon,
       lat: run.place.lat,
+      ...(run.place.geometry ? { geometry: run.place.geometry } : {}),
+      ...(run.place.haloGeometry ? { haloGeometry: run.place.haloGeometry } : {}),
     })),
   };
 }
 
 export function finishCurrentRun(room: GameRoomState): {
   readonly room: GameRoomState;
-  readonly answer: { readonly name: string; readonly lon: number; readonly lat: number };
+  readonly answer: Answer;
   readonly records: ReadonlyArray<GuessRecord>;
   readonly leaderboard: ReadonlyArray<LeaderboardEntry>;
   readonly done: boolean;
@@ -428,6 +444,8 @@ export function finishCurrentRun(room: GameRoomState): {
       name: current.place.place,
       lon: current.place.lon,
       lat: current.place.lat,
+      ...(current.place.geometry ? { geometry: current.place.geometry } : {}),
+      ...(current.place.haloGeometry ? { haloGeometry: current.place.haloGeometry } : {}),
     },
     records: runRecords,
     leaderboard: getLeaderboard(nextRoom),

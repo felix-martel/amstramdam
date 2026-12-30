@@ -3,7 +3,9 @@
     <div class="individual-results">
       <div id="answer-name" class="title"></div>
       <div class="distance">
+        <span v-if="store.lastRun.inside" class="inside-hit">Dedans !</span>
         <AnimatedCount
+          v-else
           :value="lastRunDistance.distance"
           :unit="lastRunDistance.unit"
           :float="lastRunDistance.float"
@@ -11,7 +13,9 @@
       </div>
       <div class="deets">
         <div class="score-dist">
+          <template v-if="store.lastRun.inside">Dans la zone</template>
           <AnimatedCount
+            v-else
             :value="lastRunDistance.distance"
             :unit="lastRunDistance.unit"
             :float="lastRunDistance.float"
@@ -19,7 +23,7 @@
           =
           <AnimatedCount :value="store.lastRun.sdistance" /> pts
         </div>
-        <div class="score-time" v-if="!precisionMode">
+        <div class="score-time">
           <AnimatedCount :value="store.lastRun.delay" :float="true" /> s =
           <AnimatedCount :value="store.lastRun.sdelay" /> pts
         </div>
@@ -51,8 +55,6 @@ import { useGameStore } from "../../stores/game";
 const store = useGameStore();
 const { isMobile } = useBreakpoints();
 
-const precisionMode = computed(() => store.params?.precision_mode ?? false);
-
 const lastRunDistance = computed(() =>
   formatDistance(store.lastRun.distance, store.game.small),
 );
@@ -70,6 +72,10 @@ function asDistance(d: number): string {
 .distance {
   font-size: 2em;
   font-weight: bold;
+}
+
+.inside-hit {
+  color: blue;
 }
 
 .deets {

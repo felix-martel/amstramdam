@@ -3,6 +3,7 @@ import maplibregl, { type GeoJSONSource, type LngLat, type MapOptions } from "ma
 import { onBeforeUnmount } from "vue";
 import { COLORS } from "../common/constants";
 import {
+  BORDERS_SOURCE_ID,
   buildMonolithTopoStyle,
   createMarkerElement,
   CREDITS,
@@ -11,7 +12,7 @@ import {
   OVERLAY_SOURCE_ID,
   toLngLatBounds,
 } from "../common/map";
-import type { Coordinates } from "../types/game";
+import type { BorderDisplayStyle, Coordinates } from "../types/game";
 
 export interface MapInitOptions {
   allowZoom?: boolean;
@@ -22,6 +23,8 @@ export interface MapInitOptions {
   showLabels?: boolean;
   extraCanvasParams?: Partial<MapOptions>;
   borders?: GeoJSON.Feature | GeoJSON.FeatureCollection | null;
+  bordersStyle?: BorderDisplayStyle;
+  hideBasemapLayers?: ReadonlyArray<string>;
 }
 
 export interface MapViewState {
@@ -40,16 +43,46 @@ export function useMap() {
   let map: maplibregl.Map | undefined;
   let zoomEnabled = true;
   let pendingOverlay: GeoJSON.FeatureCollection | null = null;
+  let pendingBorders: GeoJSON.FeatureCollection | null = null;
   const managedMarkers = new Set<maplibregl.Marker>();
   const activeTimers = new Set<number>();
   const activeFrames = new Set<number>();
 
   function flushOverlay(): void {
-    if (!map || !pendingOverlay) return;
-    const source = map.getSource(OVERLAY_SOURCE_ID) as GeoJSONSource | undefined;
+    if (!map) return;
+    if (pendingOverlay) {
+      const source = map.getSource(OVERLAY_SOURCE_ID) as GeoJSONSource | undefined;
+      if (source) {
+        source.setData(pendingOverlay);
+        pendingOverlay = null;
+      }
+    }
+    if (pendingBorders) {
+      const bSource = map.getSource(BORDERS_SOURCE_ID) as GeoJSONSource | undefined;
+      if (bSource) {
+        bSource.setData(pendingBorders);
+        pendingBorders = null;
+      }
+    }
+  }
+
+  function setBordersData(data: GeoJSON.Feature | GeoJSON.FeatureCollection | null): void {
+    const fc: GeoJSON.FeatureCollection =
+      data === null
+        ? { type: "FeatureCollection", features: [] }
+        : data.type === "FeatureCollection"
+          ? data
+          : { type: "FeatureCollection", features: [data] };
+    if (!map) {
+      pendingBorders = fc;
+      return;
+    }
+    const source = map.getSource(BORDERS_SOURCE_ID) as GeoJSONSource | undefined;
     if (source) {
-      source.setData(pendingOverlay);
-      pendingOverlay = null;
+      source.setData(fc);
+      pendingBorders = null;
+    } else {
+      pendingBorders = fc;
     }
   }
 
@@ -62,13 +95,15 @@ export function useMap() {
       showLabels = false,
       extraCanvasParams = {},
       borders = null,
+      bordersStyle = "outline",
+      hideBasemapLayers = [],
     } = options;
 
     zoomEnabled = allowZoom;
 
     map = new maplibregl.Map({
       container: target,
-      style: buildMonolithTopoStyle({ showLabels, borders }),
+      style: buildMonolithTopoStyle({ showLabels, borders, bordersStyle, hideBasemapLayers }),
       bounds: toLngLatBounds(bounds),
       fitBoundsOptions: { padding: 12 },
       scrollZoom: allowZoom,
@@ -294,6 +329,7 @@ export function useMap() {
     removeMarker,
     clearMarkers,
     setOverlayFeatures,
+    setBordersData,
     clearOverlay,
     animateRadius,
     cancelAnimations,

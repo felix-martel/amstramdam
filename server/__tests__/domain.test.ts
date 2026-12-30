@@ -14,7 +14,13 @@ import {
   submitGuess,
   terminateRoom,
 } from "../domain/game";
-import { geodesicDistanceKm, normalizeCoordinates } from "../domain/geo";
+import {
+  computeVisualCenter,
+  distanceToGeometryKm,
+  geodesicDistanceKm,
+  normalizeCoordinates,
+  type TargetGeometry,
+} from "../domain/geo";
 import { cleanNickname, isValidNickname } from "../domain/names";
 import {
   type CompiledLevel,
@@ -22,7 +28,7 @@ import {
   type EditorDatasetAsset,
   parseGameParams,
 } from "../domain/protocol";
-import { scoreGuess } from "../domain/scoring";
+import { distScore, scoreGuess } from "../domain/scoring";
 
 function makeTestMap(distance = 100): CompiledMap {
   const level: CompiledLevel = {
@@ -76,6 +82,80 @@ describe("geo", () => {
     expect(km).toBeLessThan(395);
     expect(geodesicDistanceKm({ lon: 2.3522, lat: 48.8566 }, { lon: 2.3522, lat: 48.8566 })).toBe(0);
   });
+
+  it("computes point-in-polygon with holes, multipolygon islands, line distances, and concave visual centers", () => {
+    // 2x2 deg square around (2, 46) with a 0.4x0.4 deg hole in the middle
+    const donut: TargetGeometry = {
+      type: "Polygon",
+      coordinates: [
+        [
+          [1, 45],
+          [3, 45],
+          [3, 47],
+          [1, 47],
+          [1, 45],
+        ],
+        [
+          [1.8, 45.8],
+          [2.2, 45.8],
+          [2.2, 46.2],
+          [1.8, 46.2],
+          [1.8, 45.8],
+        ],
+      ],
+    };
+    const inRing = distanceToGeometryKm({ lon: 1.4, lat: 46.0 }, donut);
+    expect(inRing.inside).toBe(true);
+    expect(inRing.distKm).toBe(0);
+
+    // Point inside the hole is outside the polygon
+    const inHole = distanceToGeometryKm({ lon: 2.0, lat: 46.0 }, donut);
+    expect(inHole.inside).toBe(false);
+    expect(inHole.distKm).toBeGreaterThan(10);
+    expect(inHole.distKm).toBeLessThan(25);
+
+    // Outside to the east of x=3 at lat=46 (1 deg lon at 46N ≈ 77.5 km)
+    const outsideEast = distanceToGeometryKm({ lon: 4.0, lat: 46.0 }, donut);
+    expect(outsideEast.inside).toBe(false);
+    expect(outsideEast.distKm).toBeGreaterThan(74);
+    expect(outsideEast.distKm).toBeLessThan(81);
+    expect(outsideEast.closest.lon).toBeCloseTo(3.0, 2);
+
+    // C-shaped concave polygon: visual center must lie strictly inside, not in the bay
+    const cShape: TargetGeometry = {
+      type: "Polygon",
+      coordinates: [
+        [
+          [0, 45],
+          [3, 45],
+          [3, 45.8],
+          [0.8, 45.8],
+          [0.8, 47.2],
+          [3, 47.2],
+          [3, 48],
+          [0, 48],
+          [0, 45],
+        ],
+      ],
+    };
+    const center = computeVisualCenter(cShape);
+    expect(distanceToGeometryKm(center, cShape).inside).toBe(true);
+
+    // River line from (0, 47) to (4, 47): point at (2, 48) is ~111 km north
+    const river: TargetGeometry = {
+      type: "LineString",
+      coordinates: [
+        [0, 47],
+        [4, 47],
+      ],
+    };
+    const riverRes = distanceToGeometryKm({ lon: 2, lat: 48 }, river);
+    expect(riverRes.inside).toBe(false);
+    expect(riverRes.distKm).toBeGreaterThan(109);
+    expect(riverRes.distKm).toBeLessThan(113);
+    expect(riverRes.closest.lon).toBeCloseTo(2, 2);
+    expect(riverRes.closest.lat).toBeCloseTo(47, 2);
+  });
 });
 
 describe("protocol params & nicknames", () => {
@@ -84,7 +164,6 @@ describe("protocol params & nicknames", () => {
       map: "france",
       difficulty: "99",
       public: "true",
-      precision_mode: "on",
       runs: "200",
       duration: "1",
       wait_time: "0",
@@ -92,7 +171,6 @@ describe("protocol params & nicknames", () => {
     expect(params.datasetName).toBe("france");
     expect(params.level).toBe(10);
     expect(params.isPublic).toBe(true);
-    expect(params.precisionMode).toBe(true);
     expect(params.nRuns).toBe(50);
     expect(params.runDuration).toBe(2);
     expect(params.waitDuration).toBe(1);
@@ -107,11 +185,68 @@ describe("protocol params & nicknames", () => {
 });
 
 describe("datasets", () => {
-  it("samples distinct places without replacement and clamps to available count", () => {
+  it("samples distinct places without replacement and stratifies mixed geometry quotas", () => {
     const map = makeTestMap();
     const sampled = samplePlaces(map.levels[0], 10);
     expect(sampled).toHaveLength(4);
     expect(new Set(sampled.map((p) => p.place)).size).toBe(4);
+
+    const sq: TargetGeometry = {
+      type: "Polygon",
+      coordinates: [
+        [
+          [0, 45],
+          [1, 45],
+          [1, 46],
+          [0, 46],
+          [0, 45],
+        ],
+      ],
+    };
+    const ln: TargetGeometry = {
+      type: "LineString",
+      coordinates: [
+        [0, 47],
+        [2, 47],
+      ],
+    };
+    const mixedLevel: CompiledLevel = {
+      ...map.levels[0],
+      weights: { "0": 1 },
+      minGroup: 0,
+      maxGroup: 0,
+      geometryQuotas: { point: 4, polygon: 3, line: 3 },
+      places: [
+        ...Array.from({ length: 8 }, (_, i) => ({
+          place: `City ${i}`,
+          hint: "",
+          lon: 2 + i * 0.1,
+          lat: 48,
+          group: 0,
+        })),
+        ...Array.from({ length: 6 }, (_, i) => ({
+          place: `Dept ${i}`,
+          hint: "",
+          lon: 0.5,
+          lat: 45.5,
+          group: 0,
+          geometry: sq,
+        })),
+        ...Array.from({ length: 6 }, (_, i) => ({
+          place: `River ${i}`,
+          hint: "",
+          lon: 1,
+          lat: 47,
+          group: 0,
+          geometry: ln,
+        })),
+      ],
+    };
+    const mixedDraw = samplePlaces(mixedLevel, 10);
+    expect(mixedDraw).toHaveLength(10);
+    expect(mixedDraw.filter((p) => !p.geometry)).toHaveLength(4);
+    expect(mixedDraw.filter((p) => p.geometry?.type === "Polygon")).toHaveLength(3);
+    expect(mixedDraw.filter((p) => p.geometry?.type === "LineString")).toHaveLength(3);
   });
 
   it("builds geometry preview with [lat, lon] coordinates", () => {
@@ -147,46 +282,58 @@ describe("datasets", () => {
 });
 
 describe("scoring & game state machine", () => {
-  it("disables time bonus in precision mode and includes non-linear bonus on exact hit", async () => {
-    const target = { place: "Paris", hint: "", lon: 2.3522, lat: 48.8566 };
-    const normal = await Effect.runPromise(
-      scoreGuess({
-        player: "p1",
-        guessLon: 2.3522,
-        guessLat: 48.8566,
-        target,
-        elapsedSeconds: 0,
-        options: {
-          scoreMultiplier: 1000,
-          distParam: 500,
-          timeParam: 5,
-          precisionMode: false,
-          nonLinear: true,
-        },
-      }),
-    );
-    expect(normal.sd).toBeCloseTo(1200, 4);
-    expect(normal.st).toBeCloseTo(1200, 4);
-    expect(normal.score).toBe(2400);
+  it("awards full distance score inside polygons, breaks ties by time, and drops steeply outside", async () => {
+    const poly: TargetGeometry = {
+      type: "Polygon",
+      coordinates: [
+        [
+          [1, 45],
+          [3, 45],
+          [3, 47],
+          [1, 47],
+          [1, 45],
+        ],
+      ],
+    };
+    const target = { place: "Zone", hint: "", lon: 2, lat: 46, geometry: poly };
+    const options = { scoreMultiplier: 1000, distParam: 172, timeParam: 5, nonLinear: true };
 
-    const precision = await Effect.runPromise(
+    const fastInside = await Effect.runPromise(
       scoreGuess({
         player: "p1",
-        guessLon: 2.3522,
-        guessLat: 48.8566,
+        guessLon: 1.5,
+        guessLat: 45.5,
         target,
-        elapsedSeconds: 0,
-        options: {
-          scoreMultiplier: 1000,
-          distParam: 500,
-          timeParam: 5,
-          precisionMode: true,
-          nonLinear: true,
-        },
+        elapsedSeconds: 1.0,
+        options,
       }),
     );
-    expect(precision.st).toBe(0);
-    expect(precision.score).toBe(1200);
+    const slowInside = await Effect.runPromise(
+      scoreGuess({
+        player: "p2",
+        guessLon: 2.0,
+        guessLat: 46.0,
+        target,
+        elapsedSeconds: 2.5,
+        options,
+      }),
+    );
+    expect(fastInside.inside).toBe(true);
+    expect(fastInside.dist).toBe(0);
+    expect(fastInside.sd).toBeCloseTo(1200, 4);
+    expect(slowInside.sd).toBeCloseTo(1200, 4);
+    expect(fastInside.score).toBeGreaterThan(slowInside.score);
+
+    // Continuous at border (d -> 0+) and steep drop right outside
+    expect(distScore(0.0001, 172, 1000, true, "polygon")).toBeGreaterThan(1195);
+    const at5kmPoly = distScore(5, 172, 1000, true, "polygon");
+    const at5kmPoint = distScore(5, 172, 1000, true, "point");
+    expect(at5kmPoly).toBeLessThan(at5kmPoint - 50);
+    expect(distScore(172, 172, 1000, true, "polygon")).toBe(0);
+
+    // River scoring: tighter decay radius than points and tiny click tolerance
+    expect(distScore(1, 172, 1000, true, "line")).toBeCloseTo(1200, 4);
+    expect(distScore(140, 172, 1000, true, "line")).toBe(0);
   });
 
   it("runs a complete multi-player game lifecycle and guards duplicate guesses", async () => {

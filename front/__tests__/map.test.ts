@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createDistanceField, extractBufferContour } from "../common/buffer";
 import {
   buildMonolithTopoStyle,
   createMarkerElement,
@@ -9,6 +10,7 @@ import {
   moveToSameWorld,
   toLngLatBounds,
 } from "../common/map";
+import type { TargetGeometry } from "../types/game";
 
 describe("escapeHtml & createMarkerElement", () => {
   it("escapes HTML special characters", () => {
@@ -47,6 +49,59 @@ describe("buildMonolithTopoStyle", () => {
     const symbolLayers = style.layers.filter((layer) => layer.type === "symbol");
     expect(symbolLayers.length).toBeGreaterThan(0);
     expect(style.glyphs).toContain("openfreemap.org/fonts");
+  });
+
+  it("supports dashed reference borders and hiding basemap layers on hard modes", () => {
+    const style = buildMonolithTopoStyle({
+      bordersStyle: "reference",
+      hideBasemapLayers: ["boundary_country", "waterway_major"],
+    });
+    expect(style.layers.some((layer) => layer.id === "boundary_country")).toBe(false);
+    expect(style.layers.some((layer) => layer.id === "waterway_major")).toBe(false);
+    const borderLayer = style.layers.find((layer) => layer.id === "ams_dataset_borders");
+    expect(borderLayer && "paint" in borderLayer && borderLayer.paint && "line-dasharray" in borderLayer.paint).toBe(true);
+  });
+});
+
+describe("Buffer Halo SDF extraction", () => {
+  it("extracts closed offset contours around polygons, multipolygons, and rivers", () => {
+    const square: TargetGeometry = {
+      type: "Polygon",
+      coordinates: [
+        [
+          [1.5, 45.5],
+          [2.5, 45.5],
+          [2.5, 46.5],
+          [1.5, 46.5],
+          [1.5, 45.5],
+        ],
+      ],
+    };
+    const field = createDistanceField(square, 60, 2.0, 40);
+    const halo = extractBufferContour(field, 40);
+    expect(halo).not.toBeNull();
+    expect(halo?.type).toBe("Polygon");
+    const ring = halo!.type === "Polygon" ? halo!.coordinates[0] : halo!.coordinates[0][0];
+    expect(ring.length).toBeGreaterThan(16);
+    expect(ring[0]).toEqual(ring[ring.length - 1]);
+
+    // Check northernmost contour point sits ~40 km north of lat 46.5 (~46.86 deg)
+    const maxLat = Math.max(...ring.map((p) => p[1]));
+    expect(maxLat).toBeGreaterThan(46.8);
+    expect(maxLat).toBeLessThan(46.93);
+
+    // River capsule buffer
+    const river: TargetGeometry = {
+      type: "LineString",
+      coordinates: [
+        [0, 47],
+        [3, 47],
+      ],
+    };
+    const rField = createDistanceField(river, 50, 1.5, 40);
+    const rHalo = extractBufferContour(rField, 30);
+    expect(rHalo).not.toBeNull();
+    expect(rHalo?.type).toBe("Polygon");
   });
 });
 

@@ -34,10 +34,10 @@ import {
   type ServerMessage,
 } from "../domain/protocol";
 import { Database } from "./database";
+import { DatasetsBucket } from "./datasetsBucket";
 import LobbyDO from "./lobby";
 
 const ROOM_KEY = "room";
-const MAP_KEY = "map";
 
 interface SocketAttachment {
   readonly playerId: string | null;
@@ -53,13 +53,21 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
   "GameRoomDO",
   Effect.gen(function* () {
     const state = yield* Cloudflare.DurableObjectState;
-    const env = yield* Cloudflare.WorkerEnvironment;
     const lobbyNs = yield* LobbyDO;
     const selfNs = yield* Cloudflare.DurableObjectScope;
     const db = yield* Cloudflare.D1.QueryDatabase(Database);
+    const datasets = yield* Cloudflare.R2.ReadBucket(DatasetsBucket);
 
     return Effect.sync(() => {
       const lobby = lobbyNs.getByName("global");
+
+      const loadCompiledMap = Effect.fnUntraced(function* (mapId: string) {
+        const obj = yield* datasets
+          .get(`maps/${mapId}.json`)
+          .pipe(Effect.catch(() => Effect.succeed(null)));
+        if (!obj) return null;
+        return yield* obj.json<CompiledMap>().pipe(Effect.catch(() => Effect.succeed(null)));
+      });
 
       const loadRoom = Effect.fnUntraced(function* () {
         return yield* state.storage.get<GameRoomState>(ROOM_KEY);
@@ -134,7 +142,7 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
               rec.dist,
               Math.round(rec.delta * 1000),
               rec.score,
-              room.params.precisionMode ? 1 : 0,
+              0,
               createdAt,
             ),
         );
@@ -226,7 +234,7 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
           },
         });
 
-        const compiledMap = yield* state.storage.get<CompiledMap>(MAP_KEY);
+        const compiledMap = yield* loadCompiledMap(room.params.datasetName);
         if (!compiledMap) {
           yield* scheduleAlarm(ended.room, null);
           return;
@@ -248,7 +256,6 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
       const destroyEmptyRoom = Effect.fn("GameRoomDO.destroyEmptyRoom")(function* (name: string) {
         yield* state.storage.deleteAlarm();
         yield* state.storage.delete(ROOM_KEY);
-        yield* state.storage.delete(MAP_KEY);
         yield* lobby.removeRoom(name).pipe(Effect.ignore);
       });
 
@@ -284,40 +291,36 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
         }
       });
 
-      const fetchCompiledMapFromAssets = Effect.fnUntraced(function* (mapId: string) {
-        const assets = env.ASSETS as
-          | { fetch: (input: string | Request) => Promise<Response> }
-          | undefined;
-        if (!assets) return null;
-        const response = yield* Effect.promise(() =>
-          assets.fetch(new Request(`https://assets.local/datasets/maps/${encodeURIComponent(mapId)}.json`)),
-        );
-        if (!response.ok) return null;
-        return yield* Effect.promise(() => response.json() as Promise<CompiledMap>);
+      const initRoomInternal = Effect.fnUntraced(function* (input: {
+        readonly name: string;
+        readonly params: GameCreateParams;
+        readonly nowMs: number;
+      }) {
+        const map = yield* loadCompiledMap(input.params.datasetName);
+        if (!map) return null;
+        const room = createRoomState({
+          name: input.name,
+          params: input.params,
+          map,
+          nowMs: input.nowMs,
+        });
+        const ttlMs = room.settings.gameExpirationHours * 3600 * 1000;
+        yield* scheduleAlarm(room, {
+          kind: "expire",
+          runId: 0,
+          atMs: input.nowMs + ttlMs,
+        });
+        yield* syncLobby(room);
+        return { name: room.name };
       });
 
       return {
         initRoom: Effect.fn("GameRoomDO.initRoom")(function* (input: {
           readonly name: string;
           readonly params: GameCreateParams;
-          readonly map: CompiledMap;
           readonly nowMs: number;
         }) {
-          const room = createRoomState({
-            name: input.name,
-            params: input.params,
-            map: input.map,
-            nowMs: input.nowMs,
-          });
-          yield* state.storage.put(MAP_KEY, input.map);
-          const ttlMs = room.settings.gameExpirationHours * 3600 * 1000;
-          yield* scheduleAlarm(room, {
-            kind: "expire",
-            runId: 0,
-            atMs: input.nowMs + ttlMs,
-          });
-          yield* syncLobby(room);
-          return { name: room.name };
+          return yield* initRoomInternal(input);
         }),
 
         getPageParams: Effect.fn("GameRoomDO.getPageParams")(function* (sslDisabled: boolean) {
@@ -337,24 +340,13 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
             const input = (yield* Effect.promise(() => webReq.json())) as {
               readonly name: string;
               readonly params: GameCreateParams;
-              readonly map: CompiledMap;
               readonly nowMs: number;
             };
-            const room = createRoomState({
-              name: input.name,
-              params: input.params,
-              map: input.map,
-              nowMs: input.nowMs,
-            });
-            yield* state.storage.put(MAP_KEY, input.map);
-            const ttlMs = room.settings.gameExpirationHours * 3600 * 1000;
-            yield* scheduleAlarm(room, {
-              kind: "expire",
-              runId: 0,
-              atMs: input.nowMs + ttlMs,
-            });
-            yield* syncLobby(room);
-            return HttpServerResponse.jsonUnsafe({ name: room.name });
+            const created = yield* initRoomInternal(input);
+            if (!created) {
+              return HttpServerResponse.text("Unknown dataset", { status: 404 });
+            }
+            return HttpServerResponse.jsonUnsafe(created);
           }
 
           const [response, socket] = yield* Cloudflare.upgrade();
@@ -520,8 +512,10 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
               case "request-game-change": {
                 if (!currentPlayerId) return;
                 const params = parseGameParams(msg.payload);
-                const nextMap = yield* fetchCompiledMapFromAssets(params.datasetName);
-                if (!nextMap) return;
+                const exists = yield* datasets
+                  .head(`maps/${params.datasetName}.json`)
+                  .pipe(Effect.catch(() => Effect.succeed(null)));
+                if (!exists) return;
 
                 const newName = yield* lobby.allocateName({ isPublic: params.isPublic });
                 const initReq = HttpServerRequest.fromWeb(
@@ -531,7 +525,6 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
                     body: JSON.stringify({
                       name: newName,
                       params,
-                      map: nextMap,
                       nowMs: Date.now(),
                     }),
                   }),
@@ -590,5 +583,8 @@ export default class GameRoomDO extends Cloudflare.DurableObject<GameRoomDO>()(
         }),
       };
     });
-  }).pipe(Effect.provide(Cloudflare.D1.QueryDatabaseBinding)),
+  }).pipe(
+    Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
+    Effect.provide(Cloudflare.R2.ReadBucketBinding),
+  ),
 ) {}

@@ -26,6 +26,7 @@ export interface LastRunSummary {
   sdistance: number;
   delay: number;
   sdelay: number;
+  inside?: boolean;
 }
 
 export interface PlayerParams {
@@ -247,7 +248,7 @@ export const useGameStore = defineStore("game", {
       this.guesses = [];
       this.game.resultsReceived = false;
       this.game.hasAnswered = false;
-      this.lastRun = { score: 0, distance: 0, sdistance: 0, delay: 0, sdelay: 0 };
+      this.lastRun = { score: 0, distance: 0, sdistance: 0, delay: 0, sdelay: 0, inside: false };
     },
 
     addGuess(name: string, distance: number) {

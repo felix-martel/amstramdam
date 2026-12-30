@@ -112,6 +112,7 @@ socket.on<ScoreNotification>("score", (data) => {
     sdistance: Math.round(data.sd),
     delay: Math.round(data.delta * 100) / 100,
     sdelay: Math.round(data.st),
+    inside: Boolean(data.inside),
   });
 });
 

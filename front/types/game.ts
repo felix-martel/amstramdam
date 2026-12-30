@@ -46,6 +46,14 @@ export interface EditorPageData {
   datasets: DatasetGroup[];
 }
 
+export type TargetGeometry =
+  | GeoJSON.Polygon
+  | GeoJSON.MultiPolygon
+  | GeoJSON.LineString
+  | GeoJSON.MultiLineString;
+
+export type BorderDisplayStyle = "outline" | "reference";
+
 export interface Coordinates {
   lon: number;
   lat: number;
@@ -53,6 +61,8 @@ export interface Coordinates {
 
 export interface AnswerCoordinates extends Coordinates {
   name: string;
+  geometry?: TargetGeometry;
+  haloGeometry?: TargetGeometry;
 }
 
 export interface GameParams {
@@ -63,9 +73,11 @@ export interface GameParams {
   difficulty: number;
   tiles: string;
   allow_zoom: boolean;
-  precision_mode: boolean;
   duration: number;
   borders: GeoJSON.Feature | GeoJSON.FeatureCollection | null;
+  borders_url?: string | null;
+  borders_style?: BorderDisplayStyle;
+  hide_basemap_layers?: string[];
 }
 
 export interface LeaderboardEntry {
@@ -84,6 +96,8 @@ export interface GuessRecord {
   score?: number;
   st?: number;
   sd?: number;
+  inside?: boolean;
+  closest?: Coordinates;
 }
 
 export interface ScoreNotification {
@@ -95,6 +109,8 @@ export interface ScoreNotification {
   answer: AnswerCoordinates;
   guess: Coordinates;
   total_score: number;
+  inside?: boolean;
+  closest?: Coordinates;
 }
 
 export interface PlaceSummary {
@@ -102,11 +118,13 @@ export interface PlaceSummary {
   hint: string;
   lon: number;
   lat: number;
+  geometry?: TargetGeometry;
+  haloGeometry?: TargetGeometry;
 }
 
 export interface GameSummaryData {
   places: PlaceSummary[];
-  records: Array<Array<{ guess: Coordinates; player: string }>>;
+  records: Array<Array<{ guess: Coordinates; player: string; dist?: number; inside?: boolean }>>;
 }
 
 export interface InitPayload {
@@ -191,6 +209,7 @@ export interface GeometryPoint {
     rank: number;
     group: number;
   };
+  geometry?: TargetGeometry;
 }
 
 export interface DatasetGeometryResponse {
@@ -234,5 +253,4 @@ export interface CreateGameFormValues {
   wait_time: number;
   zoom: boolean;
   public: boolean;
-  precision_mode: boolean;
 }

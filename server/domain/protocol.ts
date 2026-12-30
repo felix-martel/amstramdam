@@ -1,4 +1,5 @@
 import { Predicate, Schema } from "effect";
+import type { GeometryKind, TargetGeometry } from "./geo";
 
 export const GameStatusSchema = Schema.Literals([
   "not-launched",
@@ -21,25 +22,27 @@ export const BoundingBoxSchema = Schema.Tuple([
 ]);
 export type BoundingBox = Schema.Schema.Type<typeof BoundingBoxSchema>;
 
-export const AnswerSchema = Schema.Struct({
-  name: Schema.String,
-  lon: Schema.Number,
-  lat: Schema.Number,
-});
-export type Answer = Schema.Schema.Type<typeof AnswerSchema>;
+export interface Answer {
+  readonly name: string;
+  readonly lon: number;
+  readonly lat: number;
+  readonly geometry?: TargetGeometry;
+  readonly haloGeometry?: TargetGeometry;
+}
 
-export const GuessRecordSchema = Schema.Struct({
-  player: Schema.String,
-  dist: Schema.Number,
-  delta: Schema.Number,
-  score: Schema.Number,
-  msg: Schema.String,
-  guess: CoordinatesSchema,
-  answer: AnswerSchema,
-  st: Schema.Number,
-  sd: Schema.Number,
-});
-export type GuessRecord = Schema.Schema.Type<typeof GuessRecordSchema>;
+export interface GuessRecord {
+  readonly player: string;
+  readonly dist: number;
+  readonly delta: number;
+  readonly score: number;
+  readonly msg: string;
+  readonly guess: Coordinates;
+  readonly answer: Answer;
+  readonly st: number;
+  readonly sd: number;
+  readonly inside?: boolean;
+  readonly closest?: Coordinates;
+}
 
 export const MetricSummarySchema = Schema.Union([Schema.Number, Schema.Literal("-")]);
 export type MetricSummary = Schema.Schema.Type<typeof MetricSummarySchema>;
@@ -79,12 +82,17 @@ export const DatasetGroupSchema = Schema.Struct({
 });
 export type DatasetGroup = Schema.Schema.Type<typeof DatasetGroupSchema>;
 
+export type BorderDisplayStyle = "outline" | "reference";
+
 export interface CompiledPlace {
   readonly place: string;
   readonly hint: string;
   readonly lon: number;
   readonly lat: number;
   readonly group: number;
+  readonly geometry?: TargetGeometry;
+  /** Coarser simplified geometry for fast 60fps Buffer Halo expansion. */
+  readonly haloGeometry?: TargetGeometry;
 }
 
 export interface CompiledLevel {
@@ -99,6 +107,12 @@ export interface CompiledLevel {
   readonly distance: number;
   readonly tiles: string;
   readonly borders: Record<string, unknown> | null;
+  /** R2 key for cached GeoJSON borders (served via /borders/<id>). */
+  readonly bordersKey?: string | null;
+  readonly bordersStyle?: BorderDisplayStyle;
+  readonly hideBasemapLayers?: ReadonlyArray<string>;
+  /** Optional per-geometry-kind quotas for stratified mixed-map sampling. */
+  readonly geometryQuotas?: Readonly<Partial<Record<GeometryKind, number>>>;
 }
 
 export interface CompiledMap {
@@ -152,7 +166,6 @@ export interface GameCreateParams {
   readonly level: number;
   readonly isPublic: boolean;
   readonly isPermanent: boolean;
-  readonly precisionMode: boolean;
   readonly waitDuration: number;
   readonly nRuns: number;
   readonly runDuration: number;
@@ -166,9 +179,11 @@ export interface ClientGamePageParams {
   readonly difficulty: number;
   readonly tiles: string;
   readonly allow_zoom: boolean;
-  readonly precision_mode: boolean;
   readonly duration: number;
   readonly borders: Record<string, unknown> | null;
+  readonly borders_url: string | null;
+  readonly borders_style: BorderDisplayStyle;
+  readonly hide_basemap_layers: ReadonlyArray<string>;
 }
 
 export function parseBool(value: unknown, defaultValue = false): boolean {
@@ -201,7 +216,6 @@ export function parseGameParams(
     level: parseIntClamped(data.difficulty, 0, 0, 10),
     isPublic: parseBool(data.public, false),
     isPermanent: false,
-    precisionMode: parseBool(data.precision_mode, false),
     nRuns: parseIntClamped(data.runs, defaults.nRuns, MIN_RUNS, MAX_RUNS),
     runDuration: parseIntClamped(data.duration, defaults.runDuration, MIN_DURATION, MAX_DURATION),
     waitDuration: parseIntClamped(

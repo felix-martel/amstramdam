@@ -1,7 +1,7 @@
 import type * as GeoJSON from "geojson";
 import maplibregl, { type LayerSpecification, type StyleSpecification } from "maplibre-gl";
 import mlcontour from "maplibre-contour";
-import type { Coordinates } from "../types/game";
+import type { BorderDisplayStyle, Coordinates } from "../types/game";
 
 export const OPENFREEMAP_PLANET_URL = "https://tiles.openfreemap.org/planet";
 export const OPENFREEMAP_RELIEF_URL =
@@ -187,6 +187,8 @@ export interface MonolithStyleOptions {
   /** Keep false during gameplay so no place names ever appear on the map. */
   showLabels?: boolean;
   borders?: GeoJSON.Feature | GeoJSON.FeatureCollection | null;
+  bordersStyle?: BorderDisplayStyle;
+  hideBasemapLayers?: ReadonlyArray<string>;
 }
 
 export const OVERLAY_SOURCE_ID = "ams-overlay";
@@ -201,7 +203,10 @@ export const BORDERS_SOURCE_ID = "ams-borders";
 export function buildMonolithTopoStyle({
   showLabels = false,
   borders = null,
+  bordersStyle = "outline",
+  hideBasemapLayers = [],
 }: MonolithStyleOptions = {}): StyleSpecification {
+  const hiddenSet = new Set(hideBasemapLayers);
   const borderData: GeoJSON.FeatureCollection =
     borders === null
       ? { type: "FeatureCollection", features: [] }
@@ -492,11 +497,19 @@ export function buildMonolithTopoStyle({
       type: "line",
       source: BORDERS_SOURCE_ID,
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: {
-        "line-color": "#1D2B64",
-        "line-width": 2.4,
-        "line-opacity": 0.85,
-      },
+      paint:
+        bordersStyle === "reference"
+          ? {
+              "line-color": "#6E768A",
+              "line-width": ["interpolate", ["linear"], ["zoom"], 2, 0.65, 6, 1.0, 10, 1.4],
+              "line-dasharray": [3, 3],
+              "line-opacity": 0.62,
+            }
+          : {
+              "line-color": "#1D2B64",
+              "line-width": 2.4,
+              "line-opacity": 0.85,
+            },
     },
     {
       id: "ams_circles_fill",
@@ -513,10 +526,57 @@ export function buildMonolithTopoStyle({
       type: "line",
       source: OVERLAY_SOURCE_ID,
       filter: ["==", ["get", "kind"], "circle"],
+      layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": ["coalesce", ["get", "color"], "red"],
         "line-width": ["coalesce", ["get", "strokeWidth"], 2],
         "line-opacity": ["coalesce", ["get", "strokeOpacity"], 0.9],
+      },
+    },
+    {
+      id: "ams_target_polygon_fill",
+      type: "fill",
+      source: OVERLAY_SOURCE_ID,
+      filter: ["==", ["get", "kind"], "target-polygon"],
+      paint: {
+        "fill-color": ["coalesce", ["get", "color"], "blue"],
+        "fill-opacity": ["coalesce", ["get", "fillOpacity"], 0.18],
+      },
+    },
+    {
+      id: "ams_target_polygon_stroke",
+      type: "line",
+      source: OVERLAY_SOURCE_ID,
+      filter: ["==", ["get", "kind"], "target-polygon"],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": ["coalesce", ["get", "color"], "blue"],
+        "line-width": ["coalesce", ["get", "strokeWidth"], 2.4],
+        "line-opacity": ["coalesce", ["get", "strokeOpacity"], 0.95],
+      },
+    },
+    {
+      id: "ams_target_line_casing",
+      type: "line",
+      source: OVERLAY_SOURCE_ID,
+      filter: ["==", ["get", "kind"], "target-line"],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": "#FFFFFF",
+        "line-width": ["coalesce", ["get", "casingWidth"], 6.5],
+        "line-opacity": ["coalesce", ["get", "strokeOpacity"], 0.92],
+      },
+    },
+    {
+      id: "ams_target_line",
+      type: "line",
+      source: OVERLAY_SOURCE_ID,
+      filter: ["==", ["get", "kind"], "target-line"],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": ["coalesce", ["get", "color"], "blue"],
+        "line-width": ["coalesce", ["get", "strokeWidth"], 3.4],
+        "line-opacity": ["coalesce", ["get", "strokeOpacity"], 0.98],
       },
     },
     {
@@ -532,8 +592,11 @@ export function buildMonolithTopoStyle({
     },
   ];
 
+  const filteredLayers =
+    hiddenSet.size > 0 ? layers.filter((layer) => !hiddenSet.has(layer.id)) : layers;
+
   if (showLabels) {
-    layers.push(
+    filteredLayers.push(
       {
         id: "editor_labels_country",
         type: "symbol",
@@ -609,6 +672,6 @@ export function buildMonolithTopoStyle({
         data: { type: "FeatureCollection", features: [] },
       },
     },
-    layers,
+    layers: filteredLayers,
   };
 }

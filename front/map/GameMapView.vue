@@ -8,6 +8,13 @@
 import type * as GeoJSON from "geojson";
 import type { MapMouseEvent, Marker } from "maplibre-gl";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import {
+  createDistanceField,
+  extractBufferContour,
+  type GeometryDistanceField,
+  geometryExtentPoints,
+  shiftGeometryToWorld,
+} from "../common/buffer";
 import { COLORS, GAME_STATUS, MAP_ANIMATION } from "../common/constants";
 import {
   CREDITS,
@@ -28,6 +35,7 @@ import type {
   PlaceSummary,
   ScoreNotification,
   StatusUpdateEvent,
+  TargetGeometry,
 } from "../types/game";
 
 interface OverlayCircleEntry {
@@ -38,6 +46,18 @@ interface OverlayCircleEntry {
   fillOpacity: number;
   strokeOpacity: number;
   strokeWidth: number;
+  /** Precomputed Buffer Halo polygon when target is a surface or line. */
+  customPolygon?: GeoJSON.Polygon | GeoJSON.MultiPolygon | null;
+}
+
+interface OverlayTargetShapeEntry {
+  id: string;
+  geometry: TargetGeometry;
+  color: string;
+  fillOpacity: number;
+  strokeOpacity: number;
+  strokeWidth: number;
+  casingWidth?: number;
 }
 
 interface OverlayLineEntry {
@@ -60,6 +80,7 @@ const {
   removeMarker,
   clearMarkers,
   setOverlayFeatures,
+  setBordersData,
   clearOverlay,
   animateRadius,
   cancelAnimations,
@@ -74,10 +95,14 @@ const shaded = ref(false);
 const isTerrain = ref(false);
 
 const circles = new Map<string, OverlayCircleEntry>();
+const targetShapes = new Map<string, OverlayTargetShapeEntry>();
 const lines = new Map<string, OverlayLineEntry>();
 let answerPoints: Coordinates[] = [];
 let hoveredMarkers: Marker[] = [];
 let groundTruth: Coordinates | undefined;
+let groundTruthHaloGeom: TargetGeometry | undefined;
+let groundTruthField: GeometryDistanceField | undefined;
+let activeTargetShapeId: string | undefined;
 let ownGuess: Coordinates | undefined;
 let precorrectionState: MapViewState | undefined;
 let maxZoom = 18;
@@ -86,9 +111,31 @@ let nextOverlayId = 0;
 
 const isRunning = computed(() => store.game.status === GAME_STATUS.RUNNING);
 
+function isPolygonGeometry(geom: TargetGeometry): boolean {
+  return geom.type === "Polygon" || geom.type === "MultiPolygon";
+}
+
+function getOrBuildDistanceField(requiredRadiusKm: number): GeometryDistanceField | undefined {
+  if (!groundTruthHaloGeom || !groundTruth) return undefined;
+  if (!groundTruthField || requiredRadiusKm > groundTruthField.maxRadiusKm) {
+    groundTruthField = createDistanceField(
+      groundTruthHaloGeom,
+      Math.max(requiredRadiusKm * 1.15, groundTruthField?.maxRadiusKm ?? 10),
+      groundTruth.lon,
+      52,
+    );
+  }
+  return groundTruthField;
+}
+
 function syncOverlay(): void {
   const features: GeoJSON.Feature[] = [];
   for (const circle of circles.values()) {
+    const geometry =
+      circle.customPolygon !== undefined
+        ? circle.customPolygon
+        : geodesicCirclePolygon(circle.center, circle.radiusKm);
+    if (!geometry) continue;
     features.push({
       type: "Feature",
       properties: {
@@ -98,7 +145,22 @@ function syncOverlay(): void {
         strokeOpacity: circle.strokeOpacity,
         strokeWidth: circle.strokeWidth,
       },
-      geometry: geodesicCirclePolygon(circle.center, circle.radiusKm),
+      geometry,
+    });
+  }
+  for (const shape of targetShapes.values()) {
+    const kind = isPolygonGeometry(shape.geometry) ? "target-polygon" : "target-line";
+    features.push({
+      type: "Feature",
+      properties: {
+        kind,
+        color: shape.color,
+        fillOpacity: shape.fillOpacity,
+        strokeOpacity: shape.strokeOpacity,
+        strokeWidth: shape.strokeWidth,
+        ...(typeof shape.casingWidth === "number" ? { casingWidth: shape.casingWidth } : {}),
+      },
+      geometry: shape.geometry,
     });
   }
   for (const line of lines.values()) {
@@ -129,20 +191,36 @@ function clearHoverMarkers(): void {
   hoveredMarkers = [];
 }
 
+function resetTargetFillOpacity(): void {
+  const canvas = getCanvas();
+  if (canvas?.getLayer("ams_target_polygon_fill")) {
+    canvas.setPaintProperty("ams_target_polygon_fill", "fill-opacity", [
+      "coalesce",
+      ["get", "fillOpacity"],
+      0.18,
+    ]);
+  }
+}
+
 function clearMap(): void {
   if (typeof autozoomTimeout !== "undefined") {
     window.clearTimeout(autozoomTimeout);
     autozoomTimeout = undefined;
   }
   cancelAnimations();
+  resetTargetFillOpacity();
   clearHoverMarkers();
   clearMarkers();
   circles.clear();
+  targetShapes.clear();
   lines.clear();
   clearOverlay();
   answerPoints = [];
   shaded.value = false;
   groundTruth = undefined;
+  groundTruthHaloGeom = undefined;
+  groundTruthField = undefined;
+  activeTargetShapeId = undefined;
   ownGuess = undefined;
 }
 
@@ -162,15 +240,98 @@ function addTrueMarker(answer: AnswerCoordinates): void {
   }
   groundTruth = target;
   answerPoints.push(target);
+
+  if (answer.geometry) {
+    const shiftedGeom = shiftGeometryToWorld(answer.geometry, target.lon);
+    const shiftedHalo = answer.haloGeometry
+      ? shiftGeometryToWorld(answer.haloGeometry, target.lon)
+      : shiftedGeom;
+    groundTruthHaloGeom = shiftedHalo;
+    groundTruthField = undefined;
+
+    const shapeId = `target-shape-${(nextOverlayId += 1)}`;
+    activeTargetShapeId = shapeId;
+    targetShapes.set(shapeId, {
+      id: shapeId,
+      geometry: shiftedGeom,
+      color: COLORS.TRUE,
+      fillOpacity: 0.18,
+      strokeOpacity: 0.96,
+      strokeWidth: isPolygonGeometry(shiftedGeom) ? 2.5 : 3.5,
+      casingWidth: 6.5,
+    });
+    for (const pt of geometryExtentPoints(shiftedHalo, target.lon)) {
+      answerPoints.push(pt);
+    }
+    syncOverlay();
+  }
+
   const marker = createMarker(target, answer.name, COLORS.TRUE, { zIndex: 20 });
   addMarker(marker);
+}
+
+function pulseInsideTarget(): Promise<void> {
+  const canvas = getCanvas();
+  if (!activeTargetShapeId || !canvas?.getLayer("ams_target_polygon_fill")) {
+    return Promise.resolve();
+  }
+  return animateRadius(
+    1,
+    (progress) => {
+      if (!canvas.getLayer("ams_target_polygon_fill")) return;
+      canvas.setPaintProperty(
+        "ams_target_polygon_fill",
+        "fill-opacity",
+        0.18 + Math.sin(progress * Math.PI) * 0.22,
+      );
+    },
+    300,
+  ).finally(() => {
+    resetTargetFillOpacity();
+  });
 }
 
 function drawAnimatedCircle(
   center: Coordinates,
   radiusKm: number,
   color: string,
+  inside = false,
 ): Promise<void> {
+  // Non-point target: render expanding geodesic Buffer Halo around the shape
+  if (groundTruthHaloGeom) {
+    if (inside || radiusKm <= 0.05) {
+      return pulseInsideTarget();
+    }
+    const field = getOrBuildDistanceField(radiusKm);
+    if (!field) return Promise.resolve();
+
+    const id = `halo-${(nextOverlayId += 1)}`;
+    const entry: OverlayCircleEntry = {
+      id,
+      center,
+      radiusKm: 0.05,
+      color,
+      fillOpacity: 0.14,
+      strokeOpacity: 0.9,
+      strokeWidth: 2,
+      customPolygon: extractBufferContour(field, 0.05),
+    };
+    circles.set(id, entry);
+    syncOverlay();
+
+    return animateRadius(
+      radiusKm,
+      (currentKm) => {
+        const active = circles.get(id);
+        if (!active) return;
+        active.radiusKm = currentKm;
+        active.customPolygon = extractBufferContour(field, currentKm);
+        syncOverlay();
+      },
+      280,
+    );
+  }
+
   const id = `circle-${(nextOverlayId += 1)}`;
   const entry: OverlayCircleEntry = {
     id,
@@ -200,12 +361,18 @@ function autoZoomOnResults(results: GuessRecord[]): void {
   disableZoom();
   canvas.setMaxZoom(maxZoom);
 
-  // Include both markers and circle extents when fitting bounds
+  // Include both markers and circle/halo extents when fitting bounds
   const fitPoints: Coordinates[] = [...answerPoints];
   for (const circle of circles.values()) {
-    const poly = geodesicCirclePolygon(circle.center, circle.radiusKm, 8);
-    for (const [lon, lat] of poly.coordinates[0]) {
-      fitPoints.push({ lon, lat });
+    if (circle.customPolygon) {
+      for (const pt of geometryExtentPoints(circle.customPolygon)) {
+        fitPoints.push(pt);
+      }
+    } else {
+      const poly = geodesicCirclePolygon(circle.center, circle.radiusKm, 8);
+      for (const [lon, lat] of poly.coordinates[0]) {
+        fitPoints.push({ lon, lat });
+      }
     }
   }
   fitCoordinates(fitPoints, {
@@ -233,13 +400,22 @@ function displayResults(answer: AnswerCoordinates, results: GuessRecord[]): void
   const truth = groundTruth;
   if (!truth) return;
 
+  // Pre-size the shared distance field once for the widest player miss so all
+  // multiplayer Buffer Halos animate from the exact same cached grid.
+  if (groundTruthHaloGeom) {
+    const maxMiss = results.reduce((acc, rec) => Math.max(acc, rec.dist ?? 0), 0);
+    if (maxMiss > 0.05) {
+      getOrBuildDistanceField(maxMiss);
+    }
+  }
+
   const animations = results.map((rec) => {
     const isSelf = rec.player === store.playerId;
     if (isSelf && ownGuess) {
       return Promise.resolve();
     }
     const color = isSelf ? COLORS.SELF : COLORS.BASE;
-    return drawAnimatedCircle(truth, rec.dist ?? 0, color).then(() => {
+    return drawAnimatedCircle(truth, rec.dist ?? 0, color, Boolean(rec.inside)).then(() => {
       const guessCoords = moveToSameWorld(rec.guess, truth);
       answerPoints.push(guessCoords);
       const marker = createMarker(guessCoords, store.getPlayerName(rec.player), color, {
@@ -255,7 +431,7 @@ function displayResults(answer: AnswerCoordinates, results: GuessRecord[]): void
 }
 
 function displayRunSummary(
-  records: Array<{ guess: Coordinates; player: string }>,
+  records: Array<{ guess: Coordinates; player: string; dist?: number; inside?: boolean }>,
   place: PlaceSummary,
   runIndex: number,
 ): void {
@@ -266,9 +442,29 @@ function displayRunSummary(
   });
   addMarker(truthMarker);
 
+  const runShapeId = place.geometry ? `summary-shape-${runIndex}` : undefined;
+  const runHaloGeom = place.haloGeometry ?? place.geometry;
+  if (runShapeId && place.geometry) {
+    targetShapes.set(runShapeId, {
+      id: runShapeId,
+      geometry: place.geometry,
+      color: COLORS.TRUE,
+      fillOpacity: 0.08,
+      strokeOpacity: 0.45,
+      strokeWidth: isPolygonGeometry(place.geometry) ? 1.5 : 2.2,
+      casingWidth: 4.5,
+    });
+  }
+
   const runCircleIds: string[] = [];
   const runLineEntries: OverlayLineEntry[] = [];
   const runGuessMarkers: Array<{ coords: Coordinates; label: string; color: string }> = [];
+
+  const maxDist = records.reduce((m, r) => Math.max(m, r.dist ?? 0), 0);
+  const summaryField =
+    runHaloGeom && maxDist > 0.05
+      ? createDistanceField(runHaloGeom, maxDist, trueCoords.lon, 40)
+      : undefined;
 
   for (let idx = 0; idx < records.length; idx += 1) {
     const record = records[idx];
@@ -288,27 +484,33 @@ function displayRunSummary(
       color,
     });
 
-    runLineEntries.push({
-      id: `summary-line-${runIndex}-${idx}`,
-      from: trueCoords,
-      to: guessCoords,
-      color: "purple",
-      strokeOpacity: 0.85,
-      strokeWidth: 1.6,
-    });
+    if (!record.inside) {
+      runLineEntries.push({
+        id: `summary-line-${runIndex}-${idx}`,
+        from: trueCoords,
+        to: guessCoords,
+        color: "purple",
+        strokeOpacity: 0.85,
+        strokeWidth: 1.6,
+      });
+    }
 
     if (isSelf) {
-      const circleId = `summary-circle-${runIndex}-${idx}`;
-      runCircleIds.push(circleId);
-      circles.set(circleId, {
-        id: circleId,
-        center: trueCoords,
-        radiusKm: haversineKm(trueCoords, guessCoords),
-        color,
-        fillOpacity: 0,
-        strokeOpacity: 0.5,
-        strokeWidth: 1,
-      });
+      const distKm = record.dist ?? haversineKm(trueCoords, guessCoords);
+      if (!record.inside && distKm > 0.05) {
+        const circleId = `summary-circle-${runIndex}-${idx}`;
+        runCircleIds.push(circleId);
+        circles.set(circleId, {
+          id: circleId,
+          center: trueCoords,
+          radiusKm: distKm,
+          color,
+          fillOpacity: 0,
+          strokeOpacity: 0.5,
+          strokeWidth: 1,
+          ...(summaryField ? { customPolygon: extractBufferContour(summaryField, distKm) } : {}),
+        });
+      }
     }
   }
 
@@ -316,10 +518,18 @@ function displayRunSummary(
   truthEl.addEventListener("mouseenter", () => {
     shaded.value = true;
     clearHoverMarkers();
+    if (runShapeId) {
+      const shape = targetShapes.get(runShapeId);
+      if (shape) {
+        shape.fillOpacity = 0.24;
+        shape.strokeOpacity = 0.98;
+        shape.strokeWidth = isPolygonGeometry(shape.geometry) ? 2.6 : 3.6;
+      }
+    }
     for (const id of runCircleIds) {
       const circle = circles.get(id);
       if (circle) {
-        circle.fillOpacity = 0.2;
+        circle.fillOpacity = 0.16;
         circle.strokeOpacity = 1;
         circle.strokeWidth = 2;
       }
@@ -338,6 +548,14 @@ function displayRunSummary(
   truthEl.addEventListener("mouseleave", () => {
     shaded.value = false;
     clearHoverMarkers();
+    if (runShapeId) {
+      const shape = targetShapes.get(runShapeId);
+      if (shape) {
+        shape.fillOpacity = 0.08;
+        shape.strokeOpacity = 0.45;
+        shape.strokeWidth = isPolygonGeometry(shape.geometry) ? 1.5 : 2.2;
+      }
+    }
     for (const id of runCircleIds) {
       const circle = circles.get(id);
       if (circle) {
@@ -414,10 +632,10 @@ socket.on<StatusUpdateEvent>("status-update", (event) => {
   }
 });
 
-socket.on<ScoreNotification>("score", ({ answer, dist }) => {
+socket.on<ScoreNotification>("score", ({ answer, dist, inside }) => {
   addTrueMarker(answer);
   if (groundTruth) {
-    void drawAnimatedCircle(groundTruth, dist, COLORS.SELF);
+    void drawAnimatedCircle(groundTruth, dist, COLORS.SELF, Boolean(inside));
   }
 });
 
@@ -437,7 +655,20 @@ onMounted(() => {
     credits: isNarrow.value ? CREDITS_SHORT : CREDITS,
     showLabels: false,
     borders: params.borders,
+    bordersStyle: params.borders_style ?? "outline",
+    hideBasemapLayers: params.hide_basemap_layers ?? [],
   });
+
+  if (params.borders_url) {
+    void fetch(params.borders_url)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: GeoJSON.Feature | GeoJSON.FeatureCollection | null) => {
+        if (data) setBordersData(data);
+      })
+      .catch(() => {
+        // Non-fatal: map stays playable without reference borders
+      });
+  }
 
   canvas.on("mousedown", ctrlClickMap);
   canvas.on("click", submitGuess);

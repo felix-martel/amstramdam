@@ -3,7 +3,9 @@
 </template>
 
 <script setup lang="ts">
+import type * as GeoJSON from "geojson";
 import { computed, onMounted, ref, watch } from "vue";
+import { geometryExtentPoints } from "../common/buffer";
 import { COLORS } from "../common/constants";
 import { useMap } from "../composables/useMap";
 import type { Coordinates, GeometryPoint } from "../types/game";
@@ -18,8 +20,15 @@ const props = withDefaults(
   },
 );
 
-const { initialize, getCanvas, createMarker, addMarker, fitCoordinates, removeAllLayers } =
-  useMap();
+const {
+  initialize,
+  getCanvas,
+  createMarker,
+  addMarker,
+  setOverlayFeatures,
+  fitCoordinates,
+  removeAllLayers,
+} = useMap();
 const nPoints = ref(0);
 
 const maxRank = computed(() => Math.max(10, props.difficulty * props.points.length));
@@ -35,12 +44,39 @@ function renderPoints(points: GeometryPoint[]): void {
 
   let count = 0;
   const coordsList: Coordinates[] = [];
+  const overlayFeatures: GeoJSON.Feature[] = [];
+
   for (const point of points) {
     const [lat, lon] = point.coords;
-    const extraClasses: string[] = [];
+    const isVisible = point.data.group <= props.difficulty;
     if (point.data.rank <= maxRank.value) {
       count += 1;
-    } else {
+    }
+
+    if (point.geometry) {
+      const isPoly = point.geometry.type === "Polygon" || point.geometry.type === "MultiPolygon";
+      if (isVisible) {
+        overlayFeatures.push({
+          type: "Feature",
+          properties: {
+            kind: isPoly ? "target-polygon" : "target-line",
+            color: COLORS.TRUE,
+            fillOpacity: 0.12,
+            strokeOpacity: 0.72,
+            strokeWidth: isPoly ? 1.1 : 1.8,
+            casingWidth: 3.2,
+          },
+          geometry: point.geometry,
+        });
+      }
+      for (const pt of geometryExtentPoints(point.geometry)) {
+        coordsList.push(pt);
+      }
+      continue;
+    }
+
+    const extraClasses: string[] = [];
+    if (point.data.rank > maxRank.value) {
       extraClasses.push("hidden");
     }
     if (typeof point.data.group !== "undefined") {
@@ -53,13 +89,15 @@ function renderPoints(points: GeometryPoint[]): void {
     addMarker(marker);
     coordsList.push({ lat, lon });
   }
+
+  setOverlayFeatures(overlayFeatures);
   nPoints.value = count;
   fitCoordinates(coordsList, { padding: 24, durationMs: 450 });
 }
 
 watch(
-  () => props.points,
-  (points) => {
+  () => [props.points, props.difficulty] as const,
+  ([points]) => {
     renderPoints(points);
   },
 );
