@@ -16,6 +16,8 @@ import {
   shiftGeometryToWorld,
 } from "../common/buffer";
 import { COLORS, GAME_STATUS, MAP_ANIMATION } from "../common/constants";
+import { formatDistance } from "../common/format";
+import { placeLabels } from "../common/labelPlacement";
 import {
   CREDITS,
   CREDITS_SHORT,
@@ -37,6 +39,7 @@ import type {
   StatusUpdateEvent,
   TargetGeometry,
 } from "../types/game";
+import { createRulerOverlay, type Ruler } from "./rulerOverlay";
 
 interface OverlayCircleEntry {
   id: string;
@@ -97,6 +100,10 @@ const isTerrain = ref(false);
 const circles = new Map<string, OverlayCircleEntry>();
 const targetShapes = new Map<string, OverlayTargetShapeEntry>();
 const lines = new Map<string, OverlayLineEntry>();
+/** Rulers and labelled markers of the current round, laid out together to avoid overlaps. */
+const rulers = new Map<string, Ruler>();
+let roundMarkers: Marker[] = [];
+let rulerOverlay: ReturnType<typeof createRulerOverlay> | undefined;
 let answerPoints: Coordinates[] = [];
 let hoveredMarkers: Marker[] = [];
 let groundTruth: Coordinates | undefined;
@@ -184,6 +191,54 @@ function syncOverlay(): void {
   setOverlayFeatures(features);
 }
 
+/** Redraw the rulers, then move each marker's label where it hides the least. */
+function layoutRound(): void {
+  const canvas = getCanvas();
+  if (!canvas || !rulerOverlay) return;
+  const obstacles = rulerOverlay.draw(rulers.values());
+  for (const panel of document.querySelectorAll(".column .box, .right-corner .box")) {
+    obstacles.push(panel.getBoundingClientRect());
+  }
+
+  // zIndex already ranks markers: correct answer, own guess, then other players
+  const ranked = roundMarkers
+    .map((marker) => ({ marker, element: marker.getElement() }))
+    .sort((a, b) => Number(b.element.style.zIndex) - Number(a.element.style.zIndex));
+  const labels = ranked.map(({ element }) => element.querySelector<HTMLElement>(".icon-label"));
+  const anchors = ranked.map(({ marker }, i) => ({
+    ...canvas.project(marker.getLngLat()),
+    width: labels[i]?.offsetWidth ?? 0,
+    height: labels[i]?.offsetHeight ?? 0,
+  }));
+  const { clientWidth: width, clientHeight: height } = canvas.getContainer();
+  placeLabels(anchors, obstacles, { width, height }).forEach(({ dx, dy }, i) => {
+    const { offsetWidth } = ranked[i].element;
+    if (!labels[i]) return;
+    const { x, y, width: w, height: h } = anchors[i];
+    const { backgroundColor } = getComputedStyle(ranked[i].element);
+    rulerOverlay?.drawLeader({ x, y }, { x: x + dx, y: y + dy, width: w, height: h }, backgroundColor);
+    labels[i].style.left = `${dx + offsetWidth / 2}px`;
+    labels[i].style.top = `${dy + offsetWidth / 2}px`;
+  });
+}
+
+function addRoundMarker(marker: Marker): void {
+  addMarker(marker);
+  roundMarkers.push(marker);
+  layoutRound();
+}
+
+function addRuler(rec: Pick<GuessRecord, "dist" | "inside" | "closest">, guess: Coordinates, key: string): void {
+  if (!groundTruth || rec.inside || !rec.dist) return;
+  rulers.set(key, {
+    from: moveToSameWorld(rec.closest ?? groundTruth, guess),
+    to: guess,
+    totalKm: rec.dist,
+    formatKm: (km) => formatDistance(km, store.game.small).toString(),
+  });
+  layoutRound();
+}
+
 function clearHoverMarkers(): void {
   for (const marker of hoveredMarkers) {
     removeMarker(marker);
@@ -214,6 +269,9 @@ function clearMap(): void {
   circles.clear();
   targetShapes.clear();
   lines.clear();
+  rulers.clear();
+  roundMarkers = [];
+  layoutRound();
   clearOverlay();
   answerPoints = [];
   shaded.value = false;
@@ -230,7 +288,7 @@ function addOwnMarker(coords: Coordinates): void {
   const marker = createMarker(coords, store.getPlayerName(store.playerId), COLORS.SELF, {
     zIndex: 15,
   });
-  addMarker(marker);
+  addRoundMarker(marker);
 }
 
 function addTrueMarker(answer: AnswerCoordinates): void {
@@ -257,8 +315,8 @@ function addTrueMarker(answer: AnswerCoordinates): void {
       color: COLORS.TRUE,
       fillOpacity: 0.18,
       strokeOpacity: 0.96,
-      strokeWidth: isPolygonGeometry(shiftedGeom) ? 2.5 : 3.5,
-      casingWidth: 6.5,
+      strokeWidth: isPolygonGeometry(shiftedGeom) ? 1 : 1.5,
+      casingWidth: 3,
     });
     for (const pt of geometryExtentPoints(shiftedHalo, target.lon)) {
       answerPoints.push(pt);
@@ -267,7 +325,7 @@ function addTrueMarker(answer: AnswerCoordinates): void {
   }
 
   const marker = createMarker(target, answer.name, COLORS.TRUE, { zIndex: 20 });
-  addMarker(marker);
+  addRoundMarker(marker);
 }
 
 function pulseInsideTarget(): Promise<void> {
@@ -313,7 +371,7 @@ function drawAnimatedCircle(
       color,
       fillOpacity: 0.14,
       strokeOpacity: 0.9,
-      strokeWidth: 2,
+      strokeWidth: 0.75,
       customPolygon: extractBufferContour(field, 0.05),
     };
     circles.set(id, entry);
@@ -340,7 +398,7 @@ function drawAnimatedCircle(
     color,
     fillOpacity: 0.14,
     strokeOpacity: 0.9,
-    strokeWidth: 2,
+    strokeWidth: 0.75,
   };
   circles.set(id, entry);
   syncOverlay();
@@ -424,7 +482,8 @@ function displayResults(
       const marker = createMarker(guessCoords, store.getPlayerName(rec.player), color, {
         zIndex: isSelf ? 15 : 10,
       });
-      addMarker(marker);
+      addRoundMarker(marker);
+      if (isSelf) addRuler(rec, guessCoords, rec.player);
     });
   });
 
@@ -635,10 +694,12 @@ socket.on<StatusUpdateEvent>("status-update", (event) => {
   }
 });
 
-socket.on<ScoreNotification>("score", ({ answer, dist, inside }) => {
+socket.on<ScoreNotification>("score", ({ answer, dist, inside, closest }) => {
   addTrueMarker(answer);
   if (groundTruth) {
-    void drawAnimatedCircle(groundTruth, dist, COLORS.SELF, Boolean(inside));
+    void drawAnimatedCircle(groundTruth, dist, COLORS.SELF, Boolean(inside)).then(() => {
+      if (ownGuess) addRuler({ dist, inside, closest }, ownGuess, "self");
+    });
   }
 });
 
@@ -672,6 +733,8 @@ onMounted(() => {
       });
   }
 
+  rulerOverlay = createRulerOverlay(canvas);
+  canvas.on("move", layoutRound);
   canvas.on("mousedown", ctrlClickMap);
   canvas.on("click", submitGuess);
 });
@@ -696,6 +759,40 @@ onBeforeUnmount(() => {
 <style>
 #mapid .maplibregl-canvas {
   cursor: crosshair;
+}
+
+.ams-rulers {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ams-rulers path {
+  fill: none;
+}
+
+.ams-rulers .casing {
+  stroke: white;
+  stroke-width: 3;
+  stroke-opacity: 0.4;
+}
+
+.ams-rulers .line {
+  stroke: #1c2130;
+  stroke-width: 1;
+}
+
+.ams-rulers text {
+  font-size: 10px;
+  fill: #1c2130;
+  text-anchor: middle;
+  dominant-baseline: central;
+  stroke: rgba(255, 255, 255, 0.7);
+  stroke-width: 2px;
+  paint-order: stroke;
 }
 
 .shaded .truth-icon:not(:hover) {
