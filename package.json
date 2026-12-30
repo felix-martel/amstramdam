@@ -5,10 +5,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "build:datasets": "tsx scripts/build-datasets.ts",
+    "build": "npm run build:datasets && vite build",
+    "dev": "npm run build && alchemy dev",
+    "deploy": "npm run build && alchemy deploy --stage prod",
+    "plan": "npm run build && alchemy plan --stage prod",
     "typecheck": "vue-tsc --noEmit",
-    "lint": "eslint front",
+    "lint": "eslint front server scripts alchemy.run.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -22,7 +25,6 @@
     "maplibre-contour": "^0.2.0",
     "maplibre-gl": "^5.24.2",
     "pinia": "^3.0.1",
-    "socket.io-client": "^4.8.1",
     "vue": "^3.5.13"
   },
   "devDependencies": {

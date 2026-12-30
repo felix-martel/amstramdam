@@ -12,7 +12,13 @@
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"]
+    "types": ["vite/client", "node"]
   },
-  "include": ["front/**/*.ts", "front/**/*.vue"]
+  "include": [
+    "front/**/*.ts",
+    "front/**/*.vue",
+    "server/**/*.ts",
+    "scripts/**/*.ts",
+    "alchemy.run.ts"
+  ]
 }

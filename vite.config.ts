@@ -4,17 +4,17 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [vue()],
-  base: "/static/dist/",
+  base: "/",
+  publicDir: "public",
   build: {
-    outDir: resolve(import.meta.dirname, "amstramdam/static/dist"),
+    outDir: resolve(import.meta.dirname, "dist"),
     emptyOutDir: true,
-    manifest: true,
     sourcemap: true,
     rollupOptions: {
       input: {
-        lobby: resolve(import.meta.dirname, "front/entries/lobby.ts"),
-        main: resolve(import.meta.dirname, "front/entries/main.ts"),
-        editor: resolve(import.meta.dirname, "front/entries/editor.ts"),
+        lobby: resolve(import.meta.dirname, "index.html"),
+        main: resolve(import.meta.dirname, "game.html"),
+        editor: resolve(import.meta.dirname, "editor.html"),
       },
     },
   },

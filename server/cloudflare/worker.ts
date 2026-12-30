@@ -1,0 +1,305 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Option from "effect/Option";
+import { buildGeometryPreview, exportEditedCsv } from "../domain/datasets";
+import {
+  type CompiledMap,
+  type DatasetGroup,
+  type EditorDatasetAsset,
+  parseGameParams,
+} from "../domain/protocol";
+import GameRoomDO from "./gameRoom";
+import LobbyDO from "./lobby";
+import {
+  constantTimeEqual,
+  generateCspNonce,
+  injectPageData,
+  withSecurityHeaders,
+} from "./security";
+
+interface AssetsFetcher {
+  readonly fetch: (input: string | Request) => Promise<Response>;
+}
+
+const APP_VERSION = "4.0.0-cf";
+
+export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
+  "AppWorker",
+  {
+    main: import.meta.url,
+    ...(process.env.AMSTRAMDAM_DOMAIN ? { domain: process.env.AMSTRAMDAM_DOMAIN } : {}),
+    assets: {
+      directory: "./dist",
+      runWorkerFirst: [
+        "/",
+        "/health",
+        "/games",
+        "/datasets",
+        "/points/*",
+        "/dataset/*",
+        "/commit/*",
+        "/new",
+        "/game/*",
+        "/editor",
+        "/ws/*",
+      ],
+    },
+  },
+  Effect.gen(function* () {
+    const env = yield* Cloudflare.WorkerEnvironment;
+    const lobbyNs = yield* LobbyDO;
+    const roomsNs = yield* GameRoomDO;
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const urlOpt = HttpServerRequest.toURL(request);
+        const url = Option.getOrElse(urlOpt, () => new URL("http://localhost/"));
+        const pathname = url.pathname;
+        const method = request.method;
+        const isHttps = url.protocol === "https:";
+        const nonce = generateCspNonce();
+        const assets = env.ASSETS as AssetsFetcher;
+
+        const isDebug = String(env.DEBUG ?? "") === "1" || !isHttps;
+        const editorAccessKey = String(env.EDITOR_ACCESS_KEY ?? "");
+        const editorCommitKey = String(env.EDITOR_COMMIT_KEY ?? "");
+
+        const fetchAsset = (assetPath: string) =>
+          Effect.promise(() => assets.fetch(new Request(`https://assets.local${assetPath}`)));
+
+        const fetchAssetJson = <T>(assetPath: string) =>
+          Effect.gen(function* () {
+            const res = yield* fetchAsset(assetPath);
+            if (!res.ok) return null;
+            return yield* Effect.promise(() => res.json() as Promise<T>);
+          });
+
+        const fetchAssetHtml = (assetPath: string) =>
+          Effect.gen(function* () {
+            const res = yield* fetchAsset(assetPath);
+            if (!res.ok) return null;
+            return yield* Effect.promise(() => res.text());
+          });
+
+        const secure = (res: HttpServerResponse.HttpServerResponse) =>
+          withSecurityHeaders(res, { nonce, isHttps });
+
+        // ── Healthcheck ──
+        if (method === "GET" && pathname === "/health") {
+          return secure(
+            HttpServerResponse.jsonUnsafe({
+              status: "ok",
+              version: String(env.APP_VERSION ?? APP_VERSION),
+            }),
+          );
+        }
+
+        // ── WebSocket upgrade to GameRoomDO ──
+        if (method === "GET" && pathname.startsWith("/ws/game/")) {
+          const roomName = decodeURIComponent(pathname.slice("/ws/game/".length));
+          if (!roomName) {
+            return HttpServerResponse.text("Missing game name", { status: 400 });
+          }
+          return yield* roomsNs.getByName(roomName).fetch(request);
+        }
+
+        // ── Lobby HTML ──
+        if (method === "GET" && pathname === "/") {
+          const [html, datasets, games] = yield* Effect.all([
+            fetchAssetHtml("/index.html"),
+            fetchAssetJson<Array<DatasetGroup>>("/datasets/manifest.json"),
+            lobbyNs.getByName("global").listPublicGames(),
+          ]);
+          if (!html) {
+            return secure(HttpServerResponse.text("Frontend build missing", { status: 500 }));
+          }
+          const rendered = injectPageData(
+            html,
+            "lobby-data",
+            {
+              datasets: datasets ?? [],
+              games,
+              appConfig: {
+                is_staging: String(env.IS_STAGING ?? "") === "1",
+                version: String(env.APP_VERSION ?? APP_VERSION),
+              },
+            },
+            nonce,
+          );
+          return secure(HttpServerResponse.html(rendered));
+        }
+
+        // ── Public games list ──
+        if (method === "GET" && pathname === "/games") {
+          const games = yield* lobbyNs.getByName("global").listPublicGames();
+          return secure(HttpServerResponse.jsonUnsafe(games));
+        }
+
+        // ── Datasets manifest ──
+        if (method === "GET" && pathname === "/datasets") {
+          const full = url.searchParams.get("full") === "true";
+          const assetPath = full ? "/datasets/manifest-full.json" : "/datasets/manifest.json";
+          const manifest = yield* fetchAssetJson<unknown>(assetPath);
+          return secure(HttpServerResponse.jsonUnsafe(manifest ?? []));
+        }
+
+        // ── Dataset geometry preview ──
+        if (method === "GET" && pathname.startsWith("/points/")) {
+          const mapId = decodeURIComponent(pathname.slice("/points/".length));
+          const compiled = yield* fetchAssetJson<CompiledMap>(
+            `/datasets/maps/${encodeURIComponent(mapId)}.json`,
+          );
+          if (!compiled) {
+            return secure(HttpServerResponse.text(`Unknown dataset: ${mapId}`, { status: 404 }));
+          }
+          return secure(HttpServerResponse.jsonUnsafe(buildGeometryPreview(compiled)));
+        }
+
+        // ── Create new game ──
+        if (method === "POST" && pathname === "/new") {
+          const webReq = yield* HttpServerRequest.toWeb(request);
+          const contentType = webReq.headers.get("content-type") ?? "";
+          let rawParams: Record<string, unknown> = {};
+          if (contentType.includes("application/json")) {
+            rawParams = (yield* Effect.promise(() => webReq.json())) as Record<string, unknown>;
+          } else {
+            const form = yield* Effect.promise(() => webReq.formData());
+            form.forEach((v, k) => {
+              rawParams[k] = typeof v === "string" ? v : v.name;
+            });
+          }
+
+          const params = parseGameParams(rawParams);
+          const compiled = yield* fetchAssetJson<CompiledMap>(
+            `/datasets/maps/${encodeURIComponent(params.datasetName)}.json`,
+          );
+          if (!compiled) {
+            return secure(HttpServerResponse.redirect("/"));
+          }
+
+          const lobby = lobbyNs.getByName("global");
+          const roomName = yield* lobby.allocateName({ isPublic: params.isPublic });
+          yield* roomsNs.getByName(roomName).initRoom({
+            name: roomName,
+            params,
+            map: compiled,
+            nowMs: Date.now(),
+          });
+
+          return secure(HttpServerResponse.redirect(`/game/${encodeURIComponent(roomName)}`));
+        }
+
+        // ── Game HTML ──
+        if (method === "GET" && pathname.startsWith("/game/")) {
+          const roomName = decodeURIComponent(pathname.slice("/game/".length));
+          if (!roomName) {
+            return secure(HttpServerResponse.redirect("/"));
+          }
+          const pageParams = yield* roomsNs.getByName(roomName).getPageParams(!isHttps);
+          if (!pageParams) {
+            return secure(HttpServerResponse.redirect("/"));
+          }
+          const html = yield* fetchAssetHtml("/game.html");
+          if (!html) {
+            return secure(HttpServerResponse.text("Frontend build missing", { status: 500 }));
+          }
+          const rendered = injectPageData(html, "game-params", pageParams, nonce);
+          return secure(HttpServerResponse.html(rendered));
+        }
+
+        // ── Dataset editor routes ──
+        if (method === "GET" && pathname === "/editor") {
+          const canEdit =
+            isDebug || constantTimeEqual(url.searchParams.get("auth"), editorAccessKey);
+          if (!canEdit) {
+            return secure(HttpServerResponse.redirect("/"));
+          }
+          const [html, fullManifest] = yield* Effect.all([
+            fetchAssetHtml("/editor.html"),
+            fetchAssetJson<unknown>("/datasets/manifest-full.json"),
+          ]);
+          if (!html) {
+            return secure(HttpServerResponse.text("Frontend build missing", { status: 500 }));
+          }
+          const rendered = injectPageData(
+            html,
+            "editor-data",
+            { datasets: fullManifest ?? [] },
+            nonce,
+          );
+          return secure(HttpServerResponse.html(rendered));
+        }
+
+        if (method === "GET" && pathname.startsWith("/dataset/")) {
+          const canEdit =
+            isDebug || constantTimeEqual(url.searchParams.get("auth"), editorAccessKey);
+          if (!canEdit) {
+            return secure(HttpServerResponse.text("Editor access denied", { status: 403 }));
+          }
+          const mapId = decodeURIComponent(pathname.slice("/dataset/".length));
+          const editorData = yield* fetchAssetJson<EditorDatasetAsset>(
+            `/datasets/editor/${encodeURIComponent(mapId)}.json`,
+          );
+          if (!editorData) {
+            return secure(HttpServerResponse.text(`Unknown dataset: ${mapId}`, { status: 404 }));
+          }
+          return secure(HttpServerResponse.jsonUnsafe(editorData));
+        }
+
+        if (method === "POST" && pathname.startsWith("/commit/")) {
+          const webReq = yield* HttpServerRequest.toWeb(request);
+          let changes: Record<string, unknown>;
+          try {
+            changes = (yield* Effect.promise(() => webReq.json())) as Record<string, unknown>;
+          } catch {
+            return secure(
+              HttpServerResponse.jsonUnsafe({ message: "Invalid JSON payload" }, { status: 400 }),
+            );
+          }
+          const auth = typeof changes.auth === "string" ? changes.auth : null;
+          const canCommit = isDebug || constantTimeEqual(auth, editorCommitKey);
+          if (!canCommit) {
+            return secure(
+              HttpServerResponse.jsonUnsafe({ message: "Invalid access key" }, { status: 403 }),
+            );
+          }
+          const mapId = decodeURIComponent(pathname.slice("/commit/".length));
+          const editorData = yield* fetchAssetJson<EditorDatasetAsset>(
+            `/datasets/editor/${encodeURIComponent(mapId)}.json`,
+          );
+          if (!editorData) {
+            return secure(HttpServerResponse.text(`Unknown dataset: ${mapId}`, { status: 404 }));
+          }
+          const csv = exportEditedCsv(editorData, {
+            create: Array.isArray(changes.create)
+              ? (changes.create as Array<Record<string, unknown>>)
+              : undefined,
+            update:
+              changes.update && typeof changes.update === "object"
+                ? (changes.update as Record<string, Record<string, unknown>>)
+                : undefined,
+          });
+          if (changes.output === "download") {
+            return secure(
+              HttpServerResponse.text(csv, {
+                headers: {
+                  "Content-Type": "text/csv; charset=utf-8",
+                  "Content-Disposition": `attachment; filename="${mapId}_edited.csv"`,
+                },
+              }),
+            );
+          }
+          return secure(HttpServerResponse.jsonUnsafe({ message: "Export ready" }));
+        }
+
+        // ── Fall through to static assets ──
+        const webReq = yield* HttpServerRequest.toWeb(request);
+        const assetResponse = yield* Effect.promise(() => assets.fetch(webReq));
+        return HttpServerResponse.fromWeb(assetResponse);
+      }).pipe(Effect.orDie),
+    };
+  }),
+) {}
